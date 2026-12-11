@@ -1,0 +1,29 @@
+{
+  "timestamp_utc": "2026-12-11T09:42:14.217676+00:00",
+  "assembly_id": "e5b1c7f4-f351-4431-b813-72e47a6b5141",
+  "assembly_slug": "battery-pack-enclosure",
+  "base_version": 2,
+  "committed_version": 3,
+  "staged_and_committed_revision_id": "ea580969-ad47-4b65-8c1b-5167ed15d280",
+  "stl_artifact_bytes": 3284,
+  "diff_param_count": 0,
+  "audit_events_returned": 25,
+  "impact_nodes_returned": 0,
+  "engineer_role_commit_http_status": 403,
+  "reviewer_approval_http_status": 200,
+  "approval_response": {
+    "decision": "approved",
+    "committed": {
+      "revision_id": "ea580969-ad47-4b65-8c1b-5167ed15d280",
+      "assembly_id": "e5b1c7f4-f351-4431-b813-72e47a6b5141",
+      "new_version": 3,
+      "decision_id": "9480a544-bf76-4141-a9ef-4bb6dcaceb5b",
+      "audit_event_id": "418678cb-6a10-491f-ae1b-ff61179ae0ce",
+      "outbox_id": "29",
+      "committed_at": "2026-12-11T09:42:14.206Z"
+    },
+    "reviewer": "lead.engineer@datum.local"
+  },
+  "end_to_end_ms": 9368.87,
+  "console_review_url": "http://127.0.0.1:3005/assemblies/e5b1c7f4-f351-4431-b813-72e47a6b5141"
+}

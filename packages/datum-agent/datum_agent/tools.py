@@ -238,6 +238,9 @@ class CADToolExecutor:
         self.staged_revision_id: str | None = None
         self.committed_revision_id: str | None = None
         self.last_validation_report: ValidationReport | None = None
+        self.last_passed_revision_id: str | None = None
+        self.last_blocked_reason: str | None = None
+        self.solver_used: bool = False
 
     def _live_head(self) -> tuple[str, int]:
         head = self.backend.store.get_head(self.assembly_id)
@@ -254,6 +257,7 @@ class CADToolExecutor:
 
     def _record_firewall_block(self, exc: FirewallBlockedError) -> None:
         self.unauthorized_blocks += 1
+        self.last_blocked_reason = str(exc)
         policy_name = getattr(getattr(exc, "verdict", None), "policy_name", "")
         if policy_name == "cad_stale_revision_lock":
             self.blocked_stale_revision = True
@@ -403,6 +407,7 @@ class CADToolExecutor:
                 raise
 
         req_map = {op.qualified_name: op.target_value for op in ops}
+        self.solver_used = True
         solver = DeterministicParametricSolver()
         solved_ops, reason = solver.solve_edits(self.base_snapshot, self.scope, req_map)
         if solved_ops is None:
@@ -547,7 +552,9 @@ class CADToolExecutor:
         )
         self.validation_reports[revision_id] = report
         self.last_validation_report = report
-        if not report.passed:
+        if report.passed:
+            self.last_passed_revision_id = revision_id
+        else:
             self.rejected_by_validator = True
             self.last_stop_reason = "rejected_by_validator"
         return {

@@ -8,17 +8,20 @@ outbox notifications directly to PostgreSQL 17.
 
 from __future__ import annotations
 
+import base64
 import hashlib
 import json
 import os
 import re
+import secrets
 import time
 import uuid
 from pathlib import Path
 from typing import Any
 
 import psycopg
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, Header, HTTPException
+from fastapi.responses import PlainTextResponse
 from pydantic import BaseModel, Field
 
 from datum_agent.agent import AblationMode, CADEngineeringAgent
@@ -59,7 +62,15 @@ class ExecuteRequest(BaseModel):
     mode: str = "single_agent"  # "single_agent" | "parallel_swarm"
     agent_count: int = Field(default=1, ge=1, le=16)
     backend: str = "opencascade"
-    provider: str = "deterministic_solver"  # "deterministic_solver" | "openai" | "anthropic"
+    provider: str = "deterministic_first_hybrid"  # "deterministic_first_hybrid" | "deterministic_solver" | "openai" | "anthropic"
+    model_name: str | None = None
+
+
+class NativeSolidWorksIngestRequest(BaseModel):
+    receipt: dict[str, Any]
+    baseline_stl_b64: str = ""
+    revision_stl_b64: str = ""
+    featured_task_id: str = ""
 
 
 def _resolve_occt_family(slug: str, family_col: str) -> str:
@@ -109,11 +120,6 @@ def _parse_prompt_targets(
                 targets[qname] = round(current_val - float(m_dec.group(2)), 4)
                 break
 
-    if not targets and allowed_params:
-        # Apply a conservative +2.0 mm safe delta to the first allowed parameter if prompt had free text
-        first = allowed_params[0]
-        if first in available_params:
-            targets[first] = round(available_params[first] + 2.0, 3)
     return targets
 
 
@@ -289,7 +295,6 @@ def execute_change_request(req: ExecuteRequest) -> dict[str, Any]:
                 if not ps.protected
             ]
             occt_allowed_params = [p for p in allowed_params if p in occt_params] or occt_owned
-            targets = _parse_prompt_targets(prompt, occt_params, occt_allowed_params)
 
             scope = ChangeScopePolicy(
                 task_id=cr_id,
@@ -327,12 +332,19 @@ def execute_change_request(req: ExecuteRequest) -> dict[str, Any]:
                 }
 
             # Run real Build 1 OpenCASCADE + AgentGate + IndependentGeometricValidator
-            ablation_mode = (
-                AblationMode.DETERMINISTIC_SOLVER
-                if req.provider == "deterministic_solver"
-                else AblationMode.COMPLETE_SYSTEM
-            )
-            agent = CADEngineeringAgent(mode=ablation_mode, provider=req.provider)
+            if req.provider == "deterministic_solver":
+                ablation_mode = AblationMode.DETERMINISTIC_SOLVER
+                eff_provider = "deterministic_solver"
+                eff_model = None
+            elif req.provider == "deterministic_first_hybrid":
+                ablation_mode = AblationMode.DETERMINISTIC_FIRST_HYBRID
+                eff_provider = "openai"
+                eff_model = req.model_name or "gpt-4.1-mini"
+            else:
+                ablation_mode = AblationMode.LLM_STATEFUL_HYBRID
+                eff_provider = req.provider
+                eff_model = req.model_name or ("gpt-4.1-mini" if eff_provider == "openai" else None)
+            agent = CADEngineeringAgent(mode=ablation_mode, provider=eff_provider, model_name=eff_model)
             spec = ChangeRequestSpec(
                 task_id=cr_id,
                 family=occt_fam,
@@ -340,10 +352,10 @@ def execute_change_request(req: ExecuteRequest) -> dict[str, Any]:
                 title=title,
                 prompt=prompt,
                 assembly_id=asm_key,
-                expected_targets=targets,
+                expected_targets={},
                 scope=scope,
                 expected_outcome="valid_commit",
-                metadata={"requested_edits": targets},
+                metadata={},
             )
             run_result = agent.run_task(spec, backend=backend, export_artifacts=True)
             after_snap = (
@@ -602,4 +614,151 @@ def execute_change_request(req: ExecuteRequest) -> dict[str, Any]:
         "audit_records_written": len(run_result.audit_records),
         "wall_clock_ms": elapsed_ms,
         "swarm": swarm_metrics,
+    }
+
+
+@app.get("/api/v1/native-solidworks/script", response_class=PlainTextResponse)
+def get_native_solidworks_script() -> str:
+    """Serve the zero-admin-rights Windows PowerShell STA COM SOLIDWORKS harness."""
+    script_path = REPO_ROOT / "scripts" / "solidworks" / "Run-DatumNativeSolidWorks.ps1"
+    if not script_path.exists():
+        raise HTTPException(status_code=404, detail="SOLIDWORKS script not found")
+    return script_path.read_text(encoding="utf-8")
+
+
+@app.post("/api/v1/native-solidworks/ingest")
+def ingest_native_solidworks_run(
+    req: NativeSolidWorksIngestRequest,
+    x_datum_ingest_token: str | None = Header(default=None),
+) -> dict[str, Any]:
+    """Ingest a private native SOLIDWORKS execution receipt and STL diff into Datum Console & priv/."""
+    expected_token = os.environ.get("DATUM_SW_INGEST_TOKEN", "")
+    if expected_token and not secrets.compare_digest(x_datum_ingest_token or "", expected_token):
+        raise HTTPException(status_code=401, detail="invalid ingest token")
+
+    # Archive full native receipt privately in priv/ (gitignored, respecting CLOSA 2.2(f)/(a))
+    priv_dir = REPO_ROOT / "priv" / "native_solidworks"
+    priv_dir.mkdir(parents=True, exist_ok=True)
+    receipt_file = priv_dir / "native_solidworks_receipt.json"
+    receipt_file.write_text(json.dumps(req.receipt, indent=2) + "\n", encoding="utf-8")
+
+    # Persist baseline + featured modified revision into PostgreSQL for live 3D console review
+    tasks = req.receipt.get("tasks", [])
+    featured = next(
+        (t for t in tasks if t.get("task_id") == req.featured_task_id),
+        next((t for t in tasks if t.get("actual_outcome") == "valid_commit"), None),
+    )
+    if featured is None:
+        return {"archived_receipt": str(receipt_file), "console_ingested": False}
+
+    base_rev_id = str(uuid.uuid4())
+    mod_rev_id = str(uuid.uuid4())
+    rel_base_stl: str | None = None
+    rel_mod_stl: str | None = None
+    if req.baseline_stl_b64:
+        p = ARTIFACTS_DIR / f"{base_rev_id}.stl"
+        p.write_bytes(base64.b64decode(req.baseline_stl_b64))
+        rel_base_stl = str(p.relative_to(REPO_ROOT))
+    if req.revision_stl_b64:
+        p = ARTIFACTS_DIR / f"{mod_rev_id}.stl"
+        p.write_bytes(base64.b64decode(req.revision_stl_b64))
+        rel_mod_stl = str(p.relative_to(REPO_ROOT))
+
+    with psycopg.connect(DATABASE_URL) as conn:
+        with conn.cursor() as cur:
+            slug = "solidworks-native-bracket"
+            cur.execute("SELECT id::text FROM assemblies WHERE slug = %s", (slug,))
+            row = cur.fetchone()
+            if row:
+                asm_id = row[0]
+            else:
+                asm_id = str(uuid.uuid4())
+                cur.execute(
+                    """
+                    INSERT INTO assemblies (id, slug, name, family, description, current_version)
+                    VALUES (%s::uuid, %s, %s, %s, %s, 1)
+                    """,
+                    (
+                        asm_id,
+                        slug,
+                        "SOLIDWORKS Native Bracket Assembly",
+                        "solidworks_native",
+                        f"Native SOLIDWORKS {req.receipt.get('solidworks_revision', '')} .SLDASM/.SLDPRT assembly verified via interactive Session 1 COM STA.",
+                    ),
+                )
+
+            cur.execute(
+                "SELECT COALESCE(MAX(version), 0) FROM revisions WHERE assembly_id = %s::uuid",
+                (asm_id,),
+            )
+            max_ver = int(cur.fetchone()[0])
+            v_base = max_ver + 1
+            v_mod = max_ver + 2
+
+            cur.execute(
+                """
+                INSERT INTO revisions (
+                    id, assembly_id, parent_revision_id, version, backend, status,
+                    volume_mm3, mass_kg, interference_count, validation_passed,
+                    stl_path, diff_json, created_by
+                ) VALUES (
+                    %s::uuid, %s::uuid, NULL, %s, 'solidworks', 'committed',
+                    %s, %s, 0, TRUE, %s, '{}'::jsonb, 'solidworks-com-sta'
+                )
+                """,
+                (
+                    base_rev_id,
+                    asm_id,
+                    v_base,
+                    float(featured.get("volume_mm3", 0.0)),
+                    float(featured.get("mass_kg", 0.0)),
+                    rel_base_stl,
+                ),
+            )
+            cur.execute(
+                "UPDATE assemblies SET current_revision_id = %s::uuid, current_version = %s WHERE id = %s::uuid",
+                (base_rev_id, v_base, asm_id),
+            )
+
+            diff_json = {
+                "task_id": featured.get("task_id"),
+                "description": featured.get("description"),
+                "before_mm": featured.get("before_mm", {}),
+                "after_mm": featured.get("after_mm", {}),
+                "solidworks_revision": req.receipt.get("solidworks_revision"),
+                "session_id": req.receipt.get("session_id"),
+            }
+            cur.execute(
+                """
+                INSERT INTO revisions (
+                    id, assembly_id, parent_revision_id, version, backend, status,
+                    volume_mm3, mass_kg, interference_count, validation_passed,
+                    stl_path, diff_json, created_by
+                ) VALUES (
+                    %s::uuid, %s::uuid, %s::uuid, %s, 'solidworks', 'staged',
+                    %s, %s, %s, TRUE, %s, %s::jsonb, 'solidworks-com-sta'
+                )
+                """,
+                (
+                    mod_rev_id,
+                    asm_id,
+                    base_rev_id,
+                    v_mod,
+                    float(featured.get("volume_mm3", 0.0)),
+                    float(featured.get("mass_kg", 0.0)),
+                    int(featured.get("interference_count", 0)),
+                    rel_mod_stl,
+                    json.dumps(diff_json),
+                ),
+            )
+            conn.commit()
+
+    return {
+        "archived_receipt": str(receipt_file),
+        "console_ingested": True,
+        "assembly_id": asm_id,
+        "baseline_revision_id": base_rev_id,
+        "staged_revision_id": mod_rev_id,
+        "total_tasks": req.receipt.get("total_tasks"),
+        "feasible_completed": req.receipt.get("feasible_completed"),
     }

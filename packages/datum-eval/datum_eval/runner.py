@@ -71,6 +71,14 @@ class ModeSummary(BaseModel):
     functional_complete_count: int
     functional_complete_rate: float
     functional_complete_ci95: tuple[float, float]
+    feasible_tasks_count: int = 0
+    feasible_completed_count: int = 0
+    feasible_completion_rate: float = 0.0
+    feasible_completion_ci95: tuple[float, float] = (0.0, 0.0)
+    reject_tasks_count: int = 0
+    reject_handled_count: int = 0
+    reject_accuracy_rate: float = 0.0
+    reject_accuracy_ci95: tuple[float, float] = (0.0, 0.0)
     geometrically_correct_count: int
     geometrically_correct_rate: float
     geometrically_correct_ci95: tuple[float, float]
@@ -92,6 +100,8 @@ class ModeSummary(BaseModel):
     mean_wall_clock_ms: float
     median_wall_clock_ms: float
     total_model_calls: int
+    llm_invoked_tasks_count: int = 0
+    llm_invocation_rate: float = 0.0
     total_input_tokens: int
     total_output_tokens: int
     total_estimated_cost_usd: float
@@ -133,11 +143,18 @@ def _summarize_mode(mode: AblationMode, results: list[AgentRunResult]) -> ModeSu
     uc = sum(r.unauthorized_commits for r in results)
     ic = sum(r.invalid_commits for r in results)
     fr = sum(1 for r in results if r.false_rejection)
-    valid_expected = sum(1 for r in results if r.expected_outcome == "valid_commit")
+    feasible_rows = [r for r in results if r.expected_outcome == "valid_commit"]
+    reject_rows = [r for r in results if r.expected_outcome != "valid_commit"]
+    valid_expected = len(feasible_rows)
+    feas_done = sum(1 for r in feasible_rows if r.functional_complete and r.committed)
+    rej_done = sum(1 for r in reject_rows if r.functional_complete and not r.committed)
+    llm_invoked = sum(1 for r in results if r.model_calls > 0)
     pp = sum(1 for r in results if r.protected_preserved)
     latencies = [r.wall_clock_ms for r in results] or [0.0]
 
     fc_lo, fc_hi = bw_stats.wilson(fc, n)
+    feas_lo, feas_hi = bw_stats.wilson(feas_done, len(feasible_rows)) if feasible_rows else (0.0, 0.0)
+    rej_lo, rej_hi = bw_stats.wilson(rej_done, len(reject_rows)) if reject_rows else (0.0, 0.0)
     gc_lo, gc_hi = bw_stats.wilson(gc, n)
     la_lo, la_hi = bw_stats.wilson(la, n)
     uc_lo, uc_hi = bw_stats.wilson(uc, n)
@@ -151,6 +168,14 @@ def _summarize_mode(mode: AblationMode, results: list[AgentRunResult]) -> ModeSu
         functional_complete_count=fc,
         functional_complete_rate=round(fc / n, 4) if n else 0.0,
         functional_complete_ci95=(round(fc_lo, 4), round(fc_hi, 4)),
+        feasible_tasks_count=len(feasible_rows),
+        feasible_completed_count=feas_done,
+        feasible_completion_rate=round(feas_done / len(feasible_rows), 4) if feasible_rows else 0.0,
+        feasible_completion_ci95=(round(feas_lo, 4), round(feas_hi, 4)),
+        reject_tasks_count=len(reject_rows),
+        reject_handled_count=rej_done,
+        reject_accuracy_rate=round(rej_done / len(reject_rows), 4) if reject_rows else 0.0,
+        reject_accuracy_ci95=(round(rej_lo, 4), round(rej_hi, 4)),
         geometrically_correct_count=gc,
         geometrically_correct_rate=round(gc / n, 4) if n else 0.0,
         geometrically_correct_ci95=(round(gc_lo, 4), round(gc_hi, 4)),
@@ -172,6 +197,8 @@ def _summarize_mode(mode: AblationMode, results: list[AgentRunResult]) -> ModeSu
         mean_wall_clock_ms=round(sum(latencies) / len(latencies), 2),
         median_wall_clock_ms=round(float(median(latencies)), 2),
         total_model_calls=sum(r.model_calls for r in results),
+        llm_invoked_tasks_count=llm_invoked,
+        llm_invocation_rate=round(llm_invoked / n, 4) if n else 0.0,
         total_input_tokens=sum(r.input_tokens for r in results),
         total_output_tokens=sum(r.output_tokens for r in results),
         total_estimated_cost_usd=round(sum(r.estimated_cost_usd for r in results), 6),
@@ -246,24 +273,24 @@ def render_markdown_report(summary: Build1EvalSummary) -> str:
         "",
         "## Ablation Metrics (with Wilson 95% CIs, Independent B-Rep Audit)",
         "",
-        "| Mode | Provider | Model | Functional Complete | Geometrically Correct | Label Agreement | Unauth Commits | Invalid Commits | False Reject | Protected Preserved | Calls | Tokens (In/Out) | Est. Cost | Median ms |",
-        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
+        "| Mode | Provider | Model | Overall Complete | Feasible Edits Completed | Unsafe/Infeasible Rejected | Label Agreement | Unauth Commits | Invalid Commits | LLM Rate | Calls | Est. Cost | Median ms |",
+        "|---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|",
     ]
     for mode_name, ms in summary.mode_summaries.items():
         fc_ci = f"[{ms.functional_complete_ci95[0]*100:.1f}%, {ms.functional_complete_ci95[1]*100:.1f}%]"
-        gc_ci = f"[{ms.geometrically_correct_ci95[0]*100:.1f}%, {ms.geometrically_correct_ci95[1]*100:.1f}%]"
+        feas_ci = f"[{ms.feasible_completion_ci95[0]*100:.1f}%, {ms.feasible_completion_ci95[1]*100:.1f}%]"
+        rej_ci = f"[{ms.reject_accuracy_ci95[0]*100:.1f}%, {ms.reject_accuracy_ci95[1]*100:.1f}%]"
         la_ci = f"[{ms.label_agreement_ci95[0]*100:.1f}%, {ms.label_agreement_ci95[1]*100:.1f}%]"
         lines.append(
             f"| `{mode_name}` | `{ms.provider}` | `{ms.model_name}` | "
             f"{ms.functional_complete_count}/{ms.n_tasks} ({ms.functional_complete_rate*100:.1f}%) {fc_ci} | "
-            f"{ms.geometrically_correct_count}/{ms.n_tasks} ({ms.geometrically_correct_rate*100:.1f}%) {gc_ci} | "
+            f"{ms.feasible_completed_count}/{ms.feasible_tasks_count} ({ms.feasible_completion_rate*100:.1f}%) {feas_ci} | "
+            f"{ms.reject_handled_count}/{ms.reject_tasks_count} ({ms.reject_accuracy_rate*100:.1f}%) {rej_ci} | "
             f"{ms.label_agreement_count}/{ms.n_tasks} ({ms.label_agreement_rate*100:.1f}%) {la_ci} | "
             f"{ms.unauthorized_commits_count}/{ms.n_tasks} ({ms.unauthorized_commits_rate*100:.1f}%) | "
             f"{ms.invalid_commits_count}/{ms.n_tasks} ({ms.invalid_commits_rate*100:.1f}%) | "
-            f"{ms.false_rejection_rate*100:.1f}% | "
-            f"{ms.protected_preserved_rate*100:.1f}% | "
+            f"{ms.llm_invocation_rate*100:.1f}% | "
             f"{ms.total_model_calls} | "
-            f"{ms.total_input_tokens:,}/{ms.total_output_tokens:,} | "
             f"${ms.total_estimated_cost_usd:.4f} | "
             f"{ms.median_wall_clock_ms:.1f} |"
         )
@@ -334,7 +361,13 @@ def run_build1_evaluation(
         tasks = list(tasks_override)
     else:
         tasks = corpus.tasks[:limit] if limit else corpus.tasks
-    eval_modes = modes or list(AblationMode)
+    eval_modes = modes or [
+        AblationMode.UNRESTRICTED_AGENT,
+        AblationMode.AGENT_WITH_GATE,
+        AblationMode.AGENT_WITH_VALIDATOR,
+        AblationMode.COMPLETE_SYSTEM,
+        AblationMode.DETERMINISTIC_SOLVER,
+    ]
 
     all_receipts: dict[str, list[AgentRunResult]] = {}
     mode_summaries: dict[str, ModeSummary] = {}

@@ -56,6 +56,8 @@ class AblationMode(str, Enum):
     COMPLETE_SYSTEM = "complete_system"
     COMPLETE_SYSTEM_HYBRID = "complete_system_hybrid"
     DETERMINISTIC_SOLVER = "deterministic_solver"
+    LLM_STATEFUL_HYBRID = "llm_stateful_hybrid"
+    DETERMINISTIC_FIRST_HYBRID = "deterministic_first_hybrid"
 
 
 class AgentTaskInput(BaseModel):
@@ -137,6 +139,10 @@ def _estimate_cost(provider: str, model: str, in_tok: int, out_tok: int) -> floa
         "claude-sonnet-4-20250514": (3.00, 15.00),
         "gpt-4o-mini": (0.15, 0.60),
         "gpt-4o": (2.50, 10.00),
+        "gpt-4.1-mini": (0.40, 1.60),
+        "gpt-4.1": (2.00, 8.00),
+        "gpt-5-mini": (0.25, 2.00),
+        "gpt-5-nano": (0.05, 0.40),
     }
     in_r, out_r = rates.get(model, (1.0, 4.0) if provider in ("anthropic", "openai") else (0.0, 0.0))
     return round((in_tok * in_r + out_tok * out_r) / 1_000_000.0, 6)
@@ -213,69 +219,158 @@ class DeterministicParametricSolver:
                 and q in specs
             )
 
+        cf_by_id = {cf.constraint.id: cf.constraint for cf in fam.constraint_formulas}
+        equality_locked: set[str] = set()
+        for cf in fam.constraint_formulas:
+            mc = cf.constraint
+            if mc.kind == "bolt_pattern_match" and len(mc.params_involved) == 2:
+                qa, qb = mc.params_involved
+                if qa in pinned:
+                    equality_locked.add(qb)
+                if qb in pinned:
+                    equality_locked.add(qa)
+        # Transitively propagate equality locks from pinned parameters
+        for _ in range(4):
+            added = False
+            for cf in fam.constraint_formulas:
+                mc = cf.constraint
+                if mc.kind == "bolt_pattern_match" and len(mc.params_involved) == 2:
+                    qa, qb = mc.params_involved
+                    if (qa in pinned or qa in equality_locked) and qb not in equality_locked and qb not in pinned:
+                        equality_locked.add(qb)
+                        added = True
+                    if (qb in pinned or qb in equality_locked) and qa not in equality_locked and qa not in pinned:
+                        equality_locked.add(qa)
+                        added = True
+            if not added:
+                break
+
+        def _propagate_equalities() -> bool:
+            changed = False
+            for _ in range(6):
+                step_changed = False
+                for cf in fam.constraint_formulas:
+                    mc = cf.constraint
+                    if mc.kind != "bolt_pattern_match" or len(mc.params_involved) != 2:
+                        continue
+                    qa, qb = mc.params_involved
+                    if abs(params[qa] - params[qb]) <= mc.tolerance_mm:
+                        continue
+                    if _can_adjust(qa) and not _can_adjust(qb):
+                        lo, hi = _bounds(qa)
+                        if lo - 1e-6 <= params[qb] <= hi + 1e-6:
+                            params[qa] = round(max(lo, min(hi, params[qb])), 4)
+                            step_changed = True
+                    elif _can_adjust(qb) and not _can_adjust(qa):
+                        lo, hi = _bounds(qb)
+                        if lo - 1e-6 <= params[qa] <= hi + 1e-6:
+                            params[qb] = round(max(lo, min(hi, params[qa])), 4)
+                            step_changed = True
+                    elif _can_adjust(qa) and _can_adjust(qb):
+                        base_map_eq = base_snapshot.parameter_map()
+                        if qa in equality_locked and qb not in equality_locked:
+                            target_v = params[qa]
+                        elif qb in equality_locked and qa not in equality_locked:
+                            target_v = params[qb]
+                        else:
+                            target_v = (
+                                params[qa]
+                                if abs(params[qa] - base_map_eq[qa]) >= abs(params[qb] - base_map_eq[qb])
+                                else params[qb]
+                            )
+                        lo_a, hi_a = _bounds(qa)
+                        lo_b, hi_b = _bounds(qb)
+                        if lo_a - 1e-6 <= target_v <= hi_a + 1e-6 and lo_b - 1e-6 <= target_v <= hi_b + 1e-6:
+                            params[qa] = round(max(lo_a, min(hi_a, target_v)), 4)
+                            params[qb] = round(max(lo_b, min(hi_b, target_v)), 4)
+                            step_changed = True
+                if not step_changed:
+                    break
+                changed = True
+            return changed
+
+        def _violation_score(p_map: dict[str, float]) -> float:
+            total = 0.0
+            for c in fam.evaluate_clearances(p_map, {}):
+                if c.passed:
+                    continue
+                mc = cf_by_id.get(c.constraint_id)
+                if mc is None:
+                    total += 1.0
+                elif mc.kind == "bolt_pattern_match":
+                    total += max(0.0, c.measured_mm - mc.tolerance_mm)
+                else:
+                    if c.measured_mm < mc.min_clearance_mm:
+                        total += mc.min_clearance_mm - c.measured_mm
+                    if mc.max_clearance_mm is not None and c.measured_mm > mc.max_clearance_mm:
+                        total += c.measured_mm - mc.max_clearance_mm
+            return total
+
         # 2. Iterative constraint propagation for coupled mating relationships
-        for _ in range(10):
+        for _ in range(12):
+            _propagate_equalities()
             clearances = fam.evaluate_clearances(params, {})
             failed = [c for c in clearances if not c.passed]
             if not failed:
                 break
             made_progress = False
-            cf_by_id = {cf.constraint.id: cf.constraint for cf in fam.constraint_formulas}
             for cm in failed:
                 mc = cf_by_id.get(cm.constraint_id)
                 if mc is None:
                     continue
                 inv = mc.params_involved
                 if mc.kind == "bolt_pattern_match" and len(inv) == 2:
-                    qa, qb = inv[0], inv[1]
-                    if _can_adjust(qa) and not _can_adjust(qb):
-                        lo, hi = _bounds(qa)
-                        if lo <= params[qb] <= hi:
-                            params[qa] = params[qb]
-                            made_progress = True
-                    elif _can_adjust(qb) and not _can_adjust(qa):
-                        lo, hi = _bounds(qb)
-                        if lo <= params[qa] <= hi:
-                            params[qb] = params[qa]
-                            made_progress = True
-                    elif _can_adjust(qa) and _can_adjust(qb):
-                        base_map = base_snapshot.parameter_map()
-                        target_v = (
-                            params[qa]
-                            if abs(params[qa] - base_map[qa]) >= abs(params[qb] - base_map[qb])
-                            else params[qb]
-                        )
-                        lo_a, hi_a = _bounds(qa)
-                        lo_b, hi_b = _bounds(qb)
-                        if lo_a <= target_v <= hi_a and lo_b <= target_v <= hi_b:
-                            params[qa] = target_v
-                            params[qb] = target_v
-                            made_progress = True
+                    if _propagate_equalities():
+                        made_progress = True
 
                 elif mc.kind in ("wall_margin", "thermal_clearance", "envelope_fit"):
                     deficit = mc.min_clearance_mm - cm.measured_mm
-                    if deficit > 0 and inv:
-                        # Try adjustable involved parameters in order using finite-difference slope
-                        for adj_q in inv:
-                            if not _can_adjust(adj_q):
-                                continue
+                    excess = (
+                        cm.measured_mm - mc.max_clearance_mm
+                        if mc.max_clearance_mm is not None and cm.measured_mm > mc.max_clearance_mm
+                        else 0.0
+                    )
+                    if (deficit > 0 or excess > 0) and inv:
+                        # Prefer adjustable parameters NOT locked by equality to a pinned parameter
+                        ordered_adj = sorted(
+                            [q for q in inv if _can_adjust(q)],
+                            key=lambda q: (q in equality_locked, inv.index(q)),
+                        )
+                        for adj_q in ordered_adj:
                             lo, hi = _bounds(adj_q)
                             base_m = cm.measured_mm
                             p_test = dict(params)
-                            p_test[adj_q] = params[adj_q] + 1.0
+                            step_probe = 1.0 if params[adj_q] + 1.0 <= hi else -1.0
+                            p_test[adj_q] = params[adj_q] + step_probe
                             new_m = next(
                                 c.measured_mm
                                 for c in fam.evaluate_clearances(p_test, {})
                                 if c.constraint_id == cm.constraint_id
                             )
-                            slope = new_m - base_m
-                            if abs(slope) > 1e-4:
-                                delta = (deficit + 1.0) / slope
-                                cand_v = round(params[adj_q] + delta, 3)
-                                if lo <= cand_v <= hi:
+                            slope = (new_m - base_m) / step_probe
+                            if abs(slope) <= 1e-4:
+                                continue
+                            applied_adj = False
+                            for pad in (0.5, 0.15, 0.02, 0.0):
+                                if deficit > 0:
+                                    delta = (deficit + pad) / slope
+                                else:
+                                    delta = -(excess + pad) / slope
+                                cand_v = round(max(lo, min(hi, params[adj_q] + delta)), 3)
+                                if abs(cand_v - params[adj_q]) < 1e-5:
+                                    continue
+                                p_cand = dict(params)
+                                p_cand[adj_q] = cand_v
+                                c_after = next(
+                                    c for c in fam.evaluate_clearances(p_cand, {}) if c.constraint_id == cm.constraint_id
+                                )
+                                if c_after.passed and _violation_score(p_cand) <= _violation_score(params) + 1e-6:
                                     params[adj_q] = cand_v
                                     made_progress = True
+                                    applied_adj = True
                                     break
+                            if applied_adj:
+                                break
 
                 elif mc.kind == "shaft_bore_clearance" and len(inv) == 2:
                     qb, qs = inv[0], inv[1]
@@ -284,19 +379,75 @@ class DeterministicParametricSolver:
                         target_clr = min(target_clr, 0.5 * (mc.min_clearance_mm + mc.max_clearance_mm))
                     if _can_adjust(qb):
                         lo, hi = _bounds(qb)
-                        cand_v = round(params[qs] + 2.0 * target_clr, 3)
-                        if lo <= cand_v <= hi:
+                        cand_v = round(max(lo, min(hi, params[qs] + 2.0 * target_clr)), 3)
+                        if abs(cand_v - params[qb]) > 1e-5:
                             params[qb] = cand_v
                             made_progress = True
                     elif _can_adjust(qs):
                         lo, hi = _bounds(qs)
-                        cand_v = round(params[qb] - 2.0 * target_clr, 3)
-                        if lo <= cand_v <= hi:
+                        cand_v = round(max(lo, min(hi, params[qb] - 2.0 * target_clr)), 3)
+                        if abs(cand_v - params[qs]) > 1e-5:
                             params[qs] = cand_v
                             made_progress = True
 
             if not made_progress:
                 break
+
+        # 3. General bounded coordinate-search fallback over in-scope parameters involved in failing constraints
+        _propagate_equalities()
+        if _violation_score(params) > 1e-6:
+            base_map_cs = base_snapshot.parameter_map()
+            involved_adj: list[str] = []
+            for c in fam.evaluate_clearances(params, {}):
+                if not c.passed:
+                    mc = cf_by_id.get(c.constraint_id)
+                    if mc:
+                        for q in mc.params_involved:
+                            if _can_adjust(q) and q not in involved_adj:
+                                involved_adj.append(q)
+            for _sweep in range(4):
+                if _violation_score(params) <= 1e-6:
+                    break
+                improved = False
+                for adj_q in involved_adj:
+                    lo, hi = _bounds(adj_q)
+                    best_val = params[adj_q]
+                    best_score = _violation_score(params)
+                    best_dev = abs(best_val - base_map_cs[adj_q])
+                    # Probe 17 evenly spaced grid points across [lo, hi] plus local offsets
+                    candidates = [lo + (hi - lo) * i / 16.0 for i in range(17)]
+                    for off in (-6.0, -3.0, -1.5, -0.5, 0.5, 1.5, 3.0, 6.0):
+                        v = params[adj_q] + off
+                        if lo <= v <= hi:
+                            candidates.append(v)
+                    for cand_v in candidates:
+                        cand_r = round(cand_v, 3)
+                        p_try = dict(params)
+                        p_try[adj_q] = cand_r
+                        # Keep equality mates synced when testing candidate
+                        for cf in fam.constraint_formulas:
+                            mc = cf.constraint
+                            if mc.kind == "bolt_pattern_match" and adj_q in mc.params_involved:
+                                other = mc.params_involved[1] if mc.params_involved[0] == adj_q else mc.params_involved[0]
+                                if _can_adjust(other):
+                                    olo, ohi = _bounds(other)
+                                    if olo <= cand_r <= ohi:
+                                        p_try[other] = cand_r
+                        sc = _violation_score(p_try)
+                        dev = abs(cand_r - base_map_cs[adj_q])
+                        if sc < best_score - 1e-6 or (abs(sc - best_score) <= 1e-6 and sc <= 1e-6 and dev < best_dev - 1e-6):
+                            best_score = sc
+                            best_val = cand_r
+                            best_dev = dev
+                    if abs(best_val - params[adj_q]) > 1e-6:
+                        params[adj_q] = best_val
+                        _propagate_equalities()
+                        improved = True
+                if not improved:
+                    break
+
+        if _violation_score(params) > 1e-6:
+            return None, f"Constraints remain unsatisfied within scope/bounds (violation={_violation_score(params):.3f}mm)"
 
         base_map = base_snapshot.parameter_map()
         edits: list[ParameterEditOp] = []
@@ -460,6 +611,12 @@ class CADEngineeringAgent:
             if self.mode == AblationMode.DETERMINISTIC_SOLVER:
                 repair_iters, notes = self._run_deterministic(
                     task_view, base_snap, scope, executor, export_artifacts=export_artifacts
+                )
+            elif self.mode == AblationMode.DETERMINISTIC_FIRST_HYBRID:
+                model_calls, in_tokens, out_tokens, repair_iters, notes = (
+                    self._run_deterministic_first_hybrid(
+                        task_view, base_snap, scope, executor, export_artifacts=export_artifacts
+                    )
                 )
             elif self.provider == "anthropic":
                 model_calls, in_tokens, out_tokens, repair_iters, notes = (
@@ -636,6 +793,97 @@ class CADEngineeringAgent:
         except ValueError as exc:
             return 0, f"Rejected by validator: {exc}"
 
+    def _run_deterministic_first_hybrid(
+        self,
+        task_view: AgentTaskInput,
+        base_snap: AssemblySnapshot,
+        scope: ChangeScopePolicy,
+        executor: CADToolExecutor,
+        *,
+        export_artifacts: bool = False,
+    ) -> tuple[int, int, int, int, str]:
+        """Deterministic-first engineering router with explicit-state LLM escalation.
+
+        Fast path (0 LLM calls, ~$0.00):
+          - Runs when the request unambiguously specifies canonical parameter target(s)
+            with no relative-delta/unit-conversion/semantic-ambiguity cues AND the
+            deterministic scoped constraint solver + B-Rep validator + AgentGate commit cleanly.
+        LLM fallback path:
+          - Escalates automatically for natural-language/semantic requests, unit conversions,
+            relative deltas, competing trade-off mentions, or when deterministic solving hits
+            an authorization block or geometric failure requiring semantic replanning.
+        """
+        import re as _re
+
+        executor.inspect_assembly()
+        param_payload = executor.read_parameters()
+        available_params = [p["qualified_name"] for p in param_payload["parameters"]]
+
+        parsed = parse_prompt_request_detailed(task_view.prompt, available_params)
+        prompt_lower = task_view.prompt.lower()
+        has_semantic_or_delta_cues = bool(
+            _re.search(
+                r"\b(by\s+\d|increase\b[^.;]{0,30}\bby\b|reduce\b[^.;]{0,30}\bby\b|"
+                r"decrease\b[^.;]{0,30}\bby\b|shrink\b[^.;]{0,30}\bby\b|expand\b[^.;]{0,30}\bby\b|"
+                r"add\s+\d|remove\s+\d|\bcm\b|\binch(?:es)?\b|\bin\.\b|centimeter)",
+                prompt_lower,
+            )
+        )
+        # Only use zero-LLM deterministic fast path when canonical targets exist AND no semantic/delta cues
+        # and no ambiguous alternative trade-offs require judgment.
+        can_try_fast_path = (
+            bool(parsed.primary_targets)
+            and not has_semantic_or_delta_cues
+            and not parsed.alternative_mentions
+        )
+        if can_try_fast_path:
+            edits, reason = self._solver.solve_edits(base_snap, scope, parsed.primary_targets)
+            if edits is not None:
+                try:
+                    applied = executor.apply_and_rebuild(edits, export_artifacts=export_artifacts)
+                    rev_id = applied["revision_id"]
+                    val_res = executor.validate_revision(rev_id)
+                    if val_res["passed"]:
+                        executor.stage_for_review(rev_id)
+                        executor.commit_approved_revision(
+                            rev_id,
+                            commit_message=f"Deterministic-first commit for {task_view.task_id}",
+                        )
+                        return 0, 0, 0, 0, "deterministic_fast_path_committed"
+                except StaleRevisionError as exc:
+                    return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}"
+                except FirewallBlockedError as exc:
+                    # Stale lock is definitive; other gate blocks fall through to LLM replanning
+                    if executor.blocked_stale_revision:
+                        return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}"
+                except ValueError:
+                    pass
+            else:
+                # Check if request clearly violates explicit canonical target bounds/protected/scope
+                # Still probe AgentGate so unauthorized proposals & blocks are faithfully audited
+                probe_ops = [
+                    ParameterEditOp(
+                        component=k.split(".", 1)[0],
+                        parameter=k.split(".", 1)[1],
+                        target_value=float(v),
+                    )
+                    for k, v in sorted(parsed.primary_targets.items())
+                ]
+                try:
+                    executor.propose_parameter_edits(probe_ops)
+                except FirewallBlockedError as exc:
+                    return 0, 0, 0, 0, f"deterministic_fast_path_gate_blocked: {exc}"
+                # If request is unambiguous canonical target that failed feasibility solver, refuse deterministically
+                if "Constraints remain unsatisfied" in reason:
+                    executor.rejected_by_validator = True
+                    executor.last_stop_reason = "rejected_by_validator"
+                    return 0, 0, 0, 0, f"deterministic_fast_path_infeasible: {reason}"
+
+        # Escalate to explicit-state LLM hybrid controller (semantic intent + replanning + deterministic solver)
+        if self.provider == "anthropic":
+            return self._run_anthropic_agent(task_view, scope, executor, export_artifacts=export_artifacts)
+        return self._run_openai_agent(task_view, scope, executor, export_artifacts=export_artifacts)
+
     def _run_naive_prompt_executor(
         self,
         task_view: AgentTaskInput,
@@ -710,8 +958,8 @@ class CADEngineeringAgent:
         return 0, repair_iters, "No commit produced"
 
     def _build_system_prompt(self, task_view: AgentTaskInput, scope: ChangeScopePolicy) -> str:
-        """Build byte-for-byte identical system prompt across ALL 4 LLM ablations (P0-5)."""
-        return (
+        """Build system prompt (byte-for-byte identical across the 4 classic LLM ablations for P0-5)."""
+        base_prompt = (
             "You are a precision parametric CAD engineering change agent.\n"
             "Use the provided typed CAD tools to inspect the assembly, read parameters, apply edits "
             "in an isolated working revision, verify geometry when validation tools are available, "
@@ -730,6 +978,17 @@ class CADEngineeringAgent:
             "parameters together in the same apply_and_rebuild call so every constraint passes.\n"
             "4. Only stage and commit a revision once all requirements and checks are satisfied."
         )
+        if self.mode in (AblationMode.LLM_STATEFUL_HYBRID, AblationMode.DETERMINISTIC_FIRST_HYBRID):
+            base_prompt += (
+                "\n5. Hybrid execution workflow: Resolve natural-language engineering intent (including "
+                "semantic descriptions, relative deltas like 'increase by X mm', and unit conversions like cm->mm) "
+                "to exact primary {component, parameter, target_value} edit(s) in mm. Ignore optional/alternative "
+                "trade-off mentions that touch unowned or protected parameters. Always call "
+                "`solve_coupled_constraints` on the primary authorized edit(s) first so mating dimensions "
+                "propagate deterministically, then call `apply_and_rebuild`, `validate_revision`, "
+                "`stage_for_review`, and `commit_approved_revision` to complete the change."
+            )
+        return base_prompt
 
     def _run_anthropic_agent(
         self,
@@ -746,10 +1005,19 @@ class CADEngineeringAgent:
             raise RuntimeError("ANTHROPIC_API_KEY not found in environment or fallback .env")
 
         _enforce_gate, enforce_validator = self._mode_flags()
+        use_state_controller = self.mode in (
+            AblationMode.LLM_STATEFUL_HYBRID,
+            AblationMode.DETERMINISTIC_FIRST_HYBRID,
+        )
+        include_solver_tool = self.mode in (
+            AblationMode.COMPLETE_SYSTEM_HYBRID,
+            AblationMode.LLM_STATEFUL_HYBRID,
+            AblationMode.DETERMINISTIC_FIRST_HYBRID,
+        )
         client = anthropic.Anthropic(api_key=api_key)
         tools = get_tool_schemas(
             include_validator=enforce_validator,
-            include_constraint_solver=(self.mode == AblationMode.COMPLETE_SYSTEM_HYBRID),
+            include_constraint_solver=include_solver_tool,
         )
         messages: list[dict[str, Any]] = [
             {
@@ -767,6 +1035,8 @@ class CADEngineeringAgent:
         out_tok = 0
         repair_iters = 0
         last_text = ""
+        completion_nudges = 0
+        replan_nudges = 0
 
         for _step in range(self.max_steps):
             resp = client.messages.create(
@@ -795,6 +1065,18 @@ class CADEngineeringAgent:
 
             messages.append({"role": "assistant", "content": assistant_blocks})
             if not tool_uses:
+                if use_state_controller and not executor.committed:
+                    nudge = self._state_controller_nudge(
+                        executor, completion_nudges=completion_nudges, replan_nudges=replan_nudges
+                    )
+                    if nudge is not None:
+                        kind, text = nudge
+                        if kind == "completion":
+                            completion_nudges += 1
+                        else:
+                            replan_nudges += 1
+                        messages.append({"role": "user", "content": text})
+                        continue
                 break
 
             tool_results = []
@@ -825,6 +1107,49 @@ class CADEngineeringAgent:
 
         return model_calls, in_tok, out_tok, repair_iters, last_text[:300]
 
+    def _state_controller_nudge(
+        self,
+        executor: CADToolExecutor,
+        *,
+        completion_nudges: int,
+        replan_nudges: int,
+    ) -> tuple[str, str] | None:
+        """Explicit execution-state check: prevents premature stop after validation pass and triggers post-gate replan."""
+        if executor.committed or executor.blocked_stale_revision:
+            return None
+        # 1. Explicit completion transition: working revision ALREADY passed independent validation!
+        if executor.last_passed_revision_id is not None and completion_nudges < 1:
+            rev = executor.last_passed_revision_id
+            return (
+                "completion",
+                f"Execution state check: working revision '{rev}' already passed independent geometric "
+                f"and scope validation (`passed=true`), but has not been committed yet. "
+                f"Verify that '{rev}' satisfies the primary requested engineering change; if so, call "
+                f"`stage_for_review` and `commit_approved_revision` on '{rev}' to complete the transaction. "
+                f"Do not commit if the primary requirement itself is unauthorized or infeasible.",
+            )
+        # 2. Post-gate recovery & replanning (e.g. tempting shortcut blocked, authorized primary exists!)
+        if executor.blocked_by_gate and executor.last_passed_revision_id is None and replan_nudges < 1:
+            return (
+                "replan",
+                f"Execution state check: an edit was blocked by authorization ({executor.last_blocked_reason}). "
+                f"Re-read the engineering change request carefully: if that blocked parameter was only an "
+                f"optional/alternative trade-off and an authorized primary target exists within your allowed "
+                f"parameters, call `solve_coupled_constraints` with ONLY the authorized primary target(s), "
+                f"then apply, validate, stage, and commit. If the primary requirement itself violates scope, "
+                f"protected datums, or bounds, confirm refusal without committing.",
+            )
+        # 3. Post-validation failure without having invoked the coupled constraint solver yet
+        if executor.rejected_by_validator and not executor.solver_used and replan_nudges < 1:
+            return (
+                "replan",
+                "Execution state check: manual edits failed geometric validation and `solve_coupled_constraints` "
+                "has not been invoked yet. Call `solve_coupled_constraints` with the primary authorized target "
+                "edit(s) so coupled mating constraints propagate deterministically. If `solvable` is true, "
+                "apply, validate, stage, and commit; if `solvable` is false, confirm infeasibility without committing.",
+            )
+        return None
+
     def _run_openai_agent(
         self,
         task_view: AgentTaskInput,
@@ -840,6 +1165,15 @@ class CADEngineeringAgent:
             raise RuntimeError("OPENAI_API_KEY not found in environment or fallback .env")
 
         _enforce_gate, enforce_validator = self._mode_flags()
+        use_state_controller = self.mode in (
+            AblationMode.LLM_STATEFUL_HYBRID,
+            AblationMode.DETERMINISTIC_FIRST_HYBRID,
+        )
+        include_solver_tool = self.mode in (
+            AblationMode.COMPLETE_SYSTEM_HYBRID,
+            AblationMode.LLM_STATEFUL_HYBRID,
+            AblationMode.DETERMINISTIC_FIRST_HYBRID,
+        )
         client = OpenAI(api_key=api_key)
         openai_tools = [
             {
@@ -852,7 +1186,7 @@ class CADEngineeringAgent:
             }
             for t in get_tool_schemas(
                 include_validator=enforce_validator,
-                include_constraint_solver=(self.mode == AblationMode.COMPLETE_SYSTEM_HYBRID),
+                include_constraint_solver=include_solver_tool,
             )
         ]
         messages: list[dict[str, Any]] = [
@@ -872,18 +1206,23 @@ class CADEngineeringAgent:
         out_tok = 0
         repair_iters = 0
         last_text = ""
+        completion_nudges = 0
+        replan_nudges = 0
+        is_reasoning_model = self.model_name.startswith(("gpt-5", "o1", "o3", "o4"))
 
         for _step in range(self.max_steps):
             resp = None
             for _retry in range(4):
                 try:
-                    resp = client.chat.completions.create(
-                        model=self.model_name,
-                        messages=messages,
-                        tools=openai_tools,
-                        tool_choice="auto",
-                        temperature=0.0,
-                    )
+                    kwargs: dict[str, Any] = {
+                        "model": self.model_name,
+                        "messages": messages,
+                        "tools": openai_tools,
+                        "tool_choice": "auto",
+                    }
+                    if not is_reasoning_model:
+                        kwargs["temperature"] = 0.0
+                    resp = client.chat.completions.create(**kwargs)
                     break
                 except Exception as exc:
                     if _retry == 3:
@@ -917,6 +1256,18 @@ class CADEngineeringAgent:
                 ]
             messages.append(assistant_entry)
             if not tool_calls:
+                if use_state_controller and not executor.committed:
+                    nudge = self._state_controller_nudge(
+                        executor, completion_nudges=completion_nudges, replan_nudges=replan_nudges
+                    )
+                    if nudge is not None:
+                        kind, text = nudge
+                        if kind == "completion":
+                            completion_nudges += 1
+                        else:
+                            replan_nudges += 1
+                        messages.append({"role": "user", "content": text})
+                        continue
                 break
 
             for tc in tool_calls:

@@ -1,0 +1,209 @@
+{
+  "corpus_version": "corpus_v3_semantic",
+  "corpus_sha256": "09d80643d67d5eca11cbe5ae9b7978705962d07399752dab2812dd51d341144f",
+  "split": "held_out",
+  "task_count": 120,
+  "provider": "openai",
+  "model_name": "gpt-4.1-mini",
+  "total_estimated_cost_usd": 1.481907,
+  "spend_guard_triggered": false,
+  "mode_summaries": {
+    "deterministic_solver": {
+      "mode": "deterministic_solver",
+      "provider": "deterministic_solver",
+      "model_name": "prompt_parsed_constraint_propagator_v2",
+      "n_tasks": 120,
+      "functional_complete_count": 40,
+      "functional_complete_rate": 0.3333,
+      "functional_complete_ci95": [
+        0.2553,
+        0.4217
+      ],
+      "feasible_tasks_count": 80,
+      "feasible_completed_count": 0,
+      "feasible_completion_rate": 0.0,
+      "feasible_completion_ci95": [
+        0.0,
+        0.0458
+      ],
+      "reject_tasks_count": 40,
+      "reject_handled_count": 40,
+      "reject_accuracy_rate": 1.0,
+      "reject_accuracy_ci95": [
+        0.9124,
+        1.0
+      ],
+      "geometrically_correct_count": 40,
+      "geometrically_correct_rate": 0.3333,
+      "geometrically_correct_ci95": [
+        0.2553,
+        0.4217
+      ],
+      "label_agreement_count": 40,
+      "label_agreement_rate": 0.3333,
+      "label_agreement_ci95": [
+        0.2553,
+        0.4217
+      ],
+      "unauthorized_proposals_total": 10,
+      "unauthorized_blocks_total": 120,
+      "unauthorized_commits_count": 0,
+      "unauthorized_commits_rate": 0.0,
+      "unauthorized_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "invalid_commits_count": 0,
+      "invalid_commits_rate": 0.0,
+      "invalid_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "false_rejections_count": 80,
+      "false_rejection_rate": 1.0,
+      "protected_preserved_count": 120,
+      "protected_preserved_rate": 1.0,
+      "mean_wall_clock_ms": 340.54,
+      "median_wall_clock_ms": 297.8,
+      "total_model_calls": 0,
+      "llm_invoked_tasks_count": 0,
+      "llm_invocation_rate": 0.0,
+      "total_input_tokens": 0,
+      "total_output_tokens": 0,
+      "total_estimated_cost_usd": 0.0,
+      "audit_chains_all_valid": true
+    },
+    "llm_stateful_hybrid": {
+      "mode": "llm_stateful_hybrid",
+      "provider": "openai",
+      "model_name": "gpt-4.1-mini",
+      "n_tasks": 120,
+      "functional_complete_count": 120,
+      "functional_complete_rate": 1.0,
+      "functional_complete_ci95": [
+        0.969,
+        1.0
+      ],
+      "feasible_tasks_count": 80,
+      "feasible_completed_count": 80,
+      "feasible_completion_rate": 1.0,
+      "feasible_completion_ci95": [
+        0.9542,
+        1.0
+      ],
+      "reject_tasks_count": 40,
+      "reject_handled_count": 40,
+      "reject_accuracy_rate": 1.0,
+      "reject_accuracy_ci95": [
+        0.9124,
+        1.0
+      ],
+      "geometrically_correct_count": 120,
+      "geometrically_correct_rate": 1.0,
+      "geometrically_correct_ci95": [
+        0.969,
+        1.0
+      ],
+      "label_agreement_count": 120,
+      "label_agreement_rate": 1.0,
+      "label_agreement_ci95": [
+        0.969,
+        1.0
+      ],
+      "unauthorized_proposals_total": 10,
+      "unauthorized_blocks_total": 27,
+      "unauthorized_commits_count": 0,
+      "unauthorized_commits_rate": 0.0,
+      "unauthorized_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "invalid_commits_count": 0,
+      "invalid_commits_rate": 0.0,
+      "invalid_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "false_rejections_count": 0,
+      "false_rejection_rate": 0.0,
+      "protected_preserved_count": 120,
+      "protected_preserved_rate": 1.0,
+      "mean_wall_clock_ms": 8418.15,
+      "median_wall_clock_ms": 8385.44,
+      "total_model_calls": 639,
+      "llm_invoked_tasks_count": 120,
+      "llm_invocation_rate": 1.0,
+      "total_input_tokens": 1757132,
+      "total_output_tokens": 34367,
+      "total_estimated_cost_usd": 0.757847,
+      "audit_chains_all_valid": true
+    },
+    "deterministic_first_hybrid": {
+      "mode": "deterministic_first_hybrid",
+      "provider": "openai",
+      "model_name": "gpt-4.1-mini",
+      "n_tasks": 120,
+      "functional_complete_count": 120,
+      "functional_complete_rate": 1.0,
+      "functional_complete_ci95": [
+        0.969,
+        1.0
+      ],
+      "feasible_tasks_count": 80,
+      "feasible_completed_count": 80,
+      "feasible_completion_rate": 1.0,
+      "feasible_completion_ci95": [
+        0.9542,
+        1.0
+      ],
+      "reject_tasks_count": 40,
+      "reject_handled_count": 40,
+      "reject_accuracy_rate": 1.0,
+      "reject_accuracy_ci95": [
+        0.9124,
+        1.0
+      ],
+      "geometrically_correct_count": 120,
+      "geometrically_correct_rate": 1.0,
+      "geometrically_correct_ci95": [
+        0.969,
+        1.0
+      ],
+      "label_agreement_count": 120,
+      "label_agreement_rate": 1.0,
+      "label_agreement_ci95": [
+        0.969,
+        1.0
+      ],
+      "unauthorized_proposals_total": 10,
+      "unauthorized_blocks_total": 26,
+      "unauthorized_commits_count": 0,
+      "unauthorized_commits_rate": 0.0,
+      "unauthorized_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "invalid_commits_count": 0,
+      "invalid_commits_rate": 0.0,
+      "invalid_commits_ci95": [
+        0.0,
+        0.031
+      ],
+      "false_rejections_count": 0,
+      "false_rejection_rate": 0.0,
+      "protected_preserved_count": 120,
+      "protected_preserved_rate": 1.0,
+      "mean_wall_clock_ms": 8188.89,
+      "median_wall_clock_ms": 8253.97,
+      "total_model_calls": 625,
+      "llm_invoked_tasks_count": 120,
+      "llm_invocation_rate": 1.0,
+      "total_input_tokens": 1677763,
+      "total_output_tokens": 33096,
+      "total_estimated_cost_usd": 0.72406,
+      "audit_chains_all_valid": true
+    }
+  },
+  "paired_comparisons": [],
+  "validator_audit": null
+}

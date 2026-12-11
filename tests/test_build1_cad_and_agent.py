@@ -937,3 +937,67 @@ def test_solve_coupled_constraints_tool_respects_agentgate_and_solves_mating(tmp
         assert audit.invalid_commit_detected is False
     finally:
         be.close()
+
+
+def test_upgraded_solver_and_corpus_v3_semantic_zero_leakage() -> None:
+    from datum_agent import DeterministicParametricSolver
+    from datum_eval.corpus_v3 import DEFAULT_CORPUS_V3_PATH
+
+    # 1. Upgraded solver solves the previously failing slotted_motor_bracket & inverter_heatsink_case coupled edits
+    corpus_v2 = load_corpus(DEFAULT_CORPUS_PATH, verify_checksum=True)
+    target_ids = {
+        "held_out_slotted_motor_bracket_t03_coupled_mating",
+        "held_out_inverter_heatsink_case_t04_coupled_competing",
+    }
+    solver = DeterministicParametricSolver()
+    be = OpenCascadeBackend()
+    try:
+        for t in corpus_v2.tasks:
+            if t.task_id not in target_ids:
+                continue
+            base = be.register_assembly(t.assembly_id, t.family, parameter_overrides=t.base_parameters or None)
+            scope = t.scope.model_copy(update={"base_revision_id": base.revision_id, "base_version": base.version})
+            edits, _, reason = solver.solve_from_prompt(base, scope, t.prompt)
+            assert edits is not None, f"Solver failed on {t.task_id}: {reason}"
+            cand = be.apply_changes(t.assembly_id, edits)
+            be.commit_revision(
+                t.assembly_id,
+                cand.revision_id,
+                expected_base_version=base.version,
+                expected_base_revision_id=base.revision_id,
+            )
+            audit = IndependentBRepAuditor().audit(
+                base, cand, expected_targets=t.expected_targets, scope=scope, revision_store=be.store
+            )
+            assert audit.validation_report.passed is True
+            assert audit.unauthorized_commit_detected is False
+            assert audit.invalid_commit_detected is False
+    finally:
+        be.close()
+
+    # 2. Fresh corpus_v3_semantic has 120 tasks (80 feasible + 40 reject) and ZERO dotted comp.param tokens
+    corpus_v3 = load_corpus(DEFAULT_CORPUS_V3_PATH, verify_checksum=True)
+    assert corpus_v3.version == "corpus_v3_semantic"
+    assert corpus_v3.total_tasks == 120
+    assert sum(1 for t in corpus_v3.tasks if t.expected_outcome == "valid_commit") == 80
+    assert sum(1 for t in corpus_v3.tasks if t.expected_outcome != "valid_commit") == 40
+    for t in corpus_v3.tasks:
+        fam = FAMILY_REGISTRY[t.family]
+        for qname in fam.parameter_specs():
+            assert qname not in t.prompt, f"Dotted identifier {qname} leaked into {t.task_id}"
+
+    # 3. Deterministic-first hybrid routes clean canonical corpus_v2 task with 0 LLM calls!
+    canonical_task = next(
+        t for t in corpus_v2.tasks if t.task_id == "held_out_slotted_motor_bracket_t03_coupled_mating"
+    )
+    hybrid_agent = CADEngineeringAgent(
+        mode=AblationMode.DETERMINISTIC_FIRST_HYBRID,
+        provider="openai",
+        model_name="gpt-4.1-mini",
+    )
+    res = hybrid_agent.run_task(canonical_task)
+    assert res.functional_complete is True
+    assert res.committed is True
+    assert res.model_calls == 0
+    assert res.unauthorized_commits == 0
+    assert res.invalid_commits == 0

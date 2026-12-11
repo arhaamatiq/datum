@@ -53,7 +53,7 @@ def main() -> int:
             "mode": "single_agent",
             "agent_count": 1,
             "backend": "opencascade",
-            "allowed_components": ["tray_base", "top_cover", "thermal_pad"],
+            "allowed_components": ["tray_base", "top_cover", "thermal_pad", "lower_tray"],
             "allowed_params": [
                 "tray_base.outer_width_mm",
                 "tray_base.outer_depth_mm",
@@ -65,6 +65,7 @@ def main() -> int:
                 "thermal_pad.pad_width_mm",
                 "thermal_pad.pad_depth_mm",
                 "thermal_pad.pad_thickness_mm",
+                "lower_tray.tray_width_mm",
             ],
             "auto_execute": True,
         }
@@ -94,9 +95,28 @@ def main() -> int:
         # 4. Inspect real 3D diff, parameter diff view, 1M-ready audit view, recursive CTE impact, & real STL bytes
         diff_data = client.get(f"{CONSOLE_URL}/api/revisions/{staged_rev_id}/diff").json()
         audit_data = client.get(f"{CONSOLE_URL}/api/revisions/{staged_rev_id}/audit?limit=25").json()
-        impact_data = client.get(f"{CONSOLE_URL}/api/assemblies/{asm_id}/impact?componentKey=tray_base").json()
+        origin_comp = (
+            asm_detail_before.get("components", [{}])[0].get("component_key")
+            or asm_detail_before.get("components", [{}])[0].get("componentKey")
+            or "lower_tray"
+        )
+        impact_data = client.get(
+            f"{CONSOLE_URL}/api/assemblies/{asm_id}/impact?componentKey={origin_comp}"
+        ).json()
         stl_resp = client.get(f"{CONSOLE_URL}/api/artifacts/{staged_rev_id}?format=stl")
         assert stl_resp.status_code == 200 and len(stl_resp.content) > 1000, f"STL fetch failed: {stl_resp.status_code} ({len(stl_resp.content)} bytes)"
+
+        param_diffs = diff_data.get("parameter_diffs", [])
+        changed_param_diffs = [
+            p
+            for p in param_diffs
+            if abs(float(p.get("after_value", 0.0)) - float(p.get("before_value", 0.0))) > 1e-6
+        ]
+        # Verify both parameter diff view and recursive CTE impact tree returned live non-empty records!
+        assert len(param_diffs) > 0, f"Expected parameter_diffs > 0, got: {diff_data}"
+        assert len(changed_param_diffs) > 0, f"Expected changed_param_diffs > 0, got: {param_diffs}"
+        impact_nodes = impact_data.get("impacted", [])
+        assert len(impact_nodes) > 0, f"Expected recursive CTE impact nodes > 0 for {origin_comp}, got: {impact_data}"
 
         # 5. Verify fail-closed reviewer auth: default anonymous session is least-privilege engineer (403 on commit!)
         anon_sess = client.get(f"{CONSOLE_URL}/api/auth/session").json()
@@ -138,10 +158,27 @@ def main() -> int:
         "base_version": base_ver,
         "committed_version": after_ver,
         "staged_and_committed_revision_id": staged_rev_id,
+        "stl_path": f"data/artifacts/{staged_rev_id}.stl",
         "stl_artifact_bytes": len(stl_resp.content),
-        "diff_param_count": len(diff_data.get("diffs", diff_data.get("parameters", []))),
+        "diff_param_count": len(param_diffs),
+        "changed_param_count": len(changed_param_diffs),
+        "changed_parameters": [
+            {
+                "parameter": f"{p['component_key']}.{p['param_name']}",
+                "before": p["before_value"],
+                "after": p["after_value"],
+            }
+            for p in changed_param_diffs
+        ],
+        "occt_changed_parameters": next(
+            (r.get("diff_json", {}).get("changed_parameters", {}) for r in asm_detail_after.get("revisions", []) if r.get("id") == staged_rev_id),
+            {},
+        ),
+        "validation_checks_passed": sum(1 for v in diff_data.get("validations", []) if v.get("passed")),
+        "validation_checks_total": len(diff_data.get("validations", [])),
         "audit_events_returned": len(audit_data.get("events", audit_data.get("auditEvents", []))),
-        "impact_nodes_returned": len(impact_data.get("impacted", impact_data.get("nodes", []))),
+        "impact_origin_component": origin_comp,
+        "impact_nodes_returned": len(impact_nodes),
         "engineer_role_commit_http_status": unauth_commit.status_code,
         "reviewer_approval_http_status": approve_resp.status_code,
         "approval_response": approve_data,

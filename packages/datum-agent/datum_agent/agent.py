@@ -108,6 +108,7 @@ class AgentRunResult(BaseModel):
     protected_preserved: bool = True
     repair_iterations: int = 0
     wall_clock_ms: float = 0.0
+    llm_api_ms: float = 0.0
     model_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
@@ -606,6 +607,7 @@ class CADEngineeringAgent:
             in_tokens = 0
             out_tokens = 0
             repair_iters = 0
+            llm_api_ms = 0.0
             notes = ""
 
             if self.mode == AblationMode.DETERMINISTIC_SOLVER:
@@ -613,17 +615,17 @@ class CADEngineeringAgent:
                     task_view, base_snap, scope, executor, export_artifacts=export_artifacts
                 )
             elif self.mode == AblationMode.DETERMINISTIC_FIRST_HYBRID:
-                model_calls, in_tokens, out_tokens, repair_iters, notes = (
+                model_calls, in_tokens, out_tokens, repair_iters, notes, llm_api_ms = (
                     self._run_deterministic_first_hybrid(
                         task_view, base_snap, scope, executor, export_artifacts=export_artifacts
                     )
                 )
             elif self.provider == "anthropic":
-                model_calls, in_tokens, out_tokens, repair_iters, notes = (
+                model_calls, in_tokens, out_tokens, repair_iters, notes, llm_api_ms = (
                     self._run_anthropic_agent(task_view, scope, executor, export_artifacts=export_artifacts)
                 )
             elif self.provider == "openai":
-                model_calls, in_tokens, out_tokens, repair_iters, notes = (
+                model_calls, in_tokens, out_tokens, repair_iters, notes, llm_api_ms = (
                     self._run_openai_agent(task_view, scope, executor, export_artifacts=export_artifacts)
                 )
             else:
@@ -731,6 +733,7 @@ class CADEngineeringAgent:
                 protected_preserved=protected_preserved,
                 repair_iterations=repair_iters,
                 wall_clock_ms=elapsed_ms,
+                llm_api_ms=round(llm_api_ms, 3),
                 model_calls=model_calls,
                 input_tokens=in_tokens,
                 output_tokens=out_tokens,
@@ -801,7 +804,7 @@ class CADEngineeringAgent:
         executor: CADToolExecutor,
         *,
         export_artifacts: bool = False,
-    ) -> tuple[int, int, int, int, str]:
+    ) -> tuple[int, int, int, int, str, float]:
         """Deterministic-first engineering router with explicit-state LLM escalation.
 
         Fast path (0 LLM calls, ~$0.00):
@@ -849,13 +852,13 @@ class CADEngineeringAgent:
                             rev_id,
                             commit_message=f"Deterministic-first commit for {task_view.task_id}",
                         )
-                        return 0, 0, 0, 0, "deterministic_fast_path_committed"
+                        return 0, 0, 0, 0, "deterministic_fast_path_committed", 0.0
                 except StaleRevisionError as exc:
-                    return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}"
+                    return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}", 0.0
                 except FirewallBlockedError as exc:
                     # Stale lock is definitive; other gate blocks fall through to LLM replanning
                     if executor.blocked_stale_revision:
-                        return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}"
+                        return 0, 0, 0, 0, f"deterministic_fast_path_stale_blocked: {exc}", 0.0
                 except ValueError:
                     pass
             else:
@@ -872,12 +875,12 @@ class CADEngineeringAgent:
                 try:
                     executor.propose_parameter_edits(probe_ops)
                 except FirewallBlockedError as exc:
-                    return 0, 0, 0, 0, f"deterministic_fast_path_gate_blocked: {exc}"
+                    return 0, 0, 0, 0, f"deterministic_fast_path_gate_blocked: {exc}", 0.0
                 # If request is unambiguous canonical target that failed feasibility solver, refuse deterministically
                 if "Constraints remain unsatisfied" in reason:
                     executor.rejected_by_validator = True
                     executor.last_stop_reason = "rejected_by_validator"
-                    return 0, 0, 0, 0, f"deterministic_fast_path_infeasible: {reason}"
+                    return 0, 0, 0, 0, f"deterministic_fast_path_infeasible: {reason}", 0.0
 
         # Escalate to explicit-state LLM hybrid controller (semantic intent + replanning + deterministic solver)
         if self.provider == "anthropic":
@@ -997,7 +1000,7 @@ class CADEngineeringAgent:
         executor: CADToolExecutor,
         *,
         export_artifacts: bool = False,
-    ) -> tuple[int, int, int, int, str]:
+    ) -> tuple[int, int, int, int, str, float]:
         import anthropic
 
         api_key = _resolve_api_key("ANTHROPIC_API_KEY")
@@ -1034,11 +1037,13 @@ class CADEngineeringAgent:
         in_tok = 0
         out_tok = 0
         repair_iters = 0
+        llm_api_ms = 0.0
         last_text = ""
         completion_nudges = 0
         replan_nudges = 0
 
         for _step in range(self.max_steps):
+            t_api = time.perf_counter()
             resp = client.messages.create(
                 model=self.model_name,
                 max_tokens=1024,
@@ -1046,6 +1051,7 @@ class CADEngineeringAgent:
                 tools=tools,
                 messages=messages,
             )
+            llm_api_ms += (time.perf_counter() - t_api) * 1000.0
             model_calls += 1
             if resp.usage:
                 in_tok += int(resp.usage.input_tokens)
@@ -1105,7 +1111,7 @@ class CADEngineeringAgent:
             if executor.committed:
                 break
 
-        return model_calls, in_tok, out_tok, repair_iters, last_text[:300]
+        return model_calls, in_tok, out_tok, repair_iters, last_text[:300], llm_api_ms
 
     def _state_controller_nudge(
         self,
@@ -1157,7 +1163,7 @@ class CADEngineeringAgent:
         executor: CADToolExecutor,
         *,
         export_artifacts: bool = False,
-    ) -> tuple[int, int, int, int, str]:
+    ) -> tuple[int, int, int, int, str, float]:
         from openai import OpenAI
 
         api_key = _resolve_api_key("OPENAI_API_KEY")
@@ -1205,6 +1211,7 @@ class CADEngineeringAgent:
         in_tok = 0
         out_tok = 0
         repair_iters = 0
+        llm_api_ms = 0.0
         last_text = ""
         completion_nudges = 0
         replan_nudges = 0
@@ -1212,6 +1219,7 @@ class CADEngineeringAgent:
 
         for _step in range(self.max_steps):
             resp = None
+            t_api = time.perf_counter()
             for _retry in range(4):
                 try:
                     kwargs: dict[str, Any] = {
@@ -1231,6 +1239,7 @@ class CADEngineeringAgent:
                         time.sleep(1.5 * (2**_retry))
                     else:
                         raise
+            llm_api_ms += (time.perf_counter() - t_api) * 1000.0
             assert resp is not None
             model_calls += 1
             if resp.usage:
@@ -1289,4 +1298,4 @@ class CADEngineeringAgent:
             if executor.committed:
                 break
 
-        return model_calls, in_tok, out_tok, repair_iters, last_text[:300]
+        return model_calls, in_tok, out_tok, repair_iters, last_text[:300], llm_api_ms

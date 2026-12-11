@@ -505,8 +505,8 @@ def _run_datum_autonomous_workflow(
         rework_loops=res.repair_iterations,
         parameters_modified=changed_cnt,
         wall_clock_ms=res.wall_clock_ms,
-        nl_intent_ms=round(res.wall_clock_ms * 0.78, 2) if res.model_calls > 0 else 0.0,
-        cad_kernel_ms=round(res.wall_clock_ms * 0.22, 2) if res.model_calls > 0 else res.wall_clock_ms,
+        nl_intent_ms=round(res.llm_api_ms, 2),
+        cad_kernel_ms=round(max(0.0, res.wall_clock_ms - res.llm_api_ms), 2),
         model_calls=res.model_calls,
         estimated_cost_usd=res.estimated_cost_usd,
         notes=f"actual_outcome={res.actual_outcome}, model={res.model_name}, calls={res.model_calls}",
@@ -665,10 +665,13 @@ def run_productivity_study(
     report = ProductivityReport(
         timestamp_utc=datetime.now(timezone.utc).isoformat(),
         methodology_disclosure=(
-            "All operation counts, rebuild cycles, rework loops, first-pass validation rates, "
-            "and CAD/LLM latencies are directly executed on OpenCASCADE (build123d) and verified "
-            "by IndependentBRepAuditor. No human think-time or manual GUI timing was fabricated; "
-            "use scripts/run_human_cad_study.py with consented CAD engineers to measure live human clock time."
+            "Rebuilds, coupled-mate rework loops, first-pass validation rates, LLM API latencies, "
+            "and OCCT CAD kernel latencies are directly executed on OpenCASCADE (build123d) and "
+            "verified by IndependentBRepAuditor across 10 ECOs (8 of which require coupled multi-component "
+            "updates). Discrete operation counts follow the published operation-accounting model in "
+            "docs/productivity_study_protocol.md (Datum fixed at 2 human review/submit actions). "
+            "No human think-time or manual GUI timing was fabricated; use scripts/run_human_cad_study.py "
+            "with consented CAD engineers to measure live human clock time."
         ),
         scenario_count=len(scenarios),
         single_assembly_count=len(single_scenarios),

@@ -25,7 +25,7 @@ All published benchmarks and exported STEP/STL geometry run exclusively on the L
 
 ### 1. Autonomous Engineering Change Completion (`corpus_v2` + Fresh Semantic `corpus_v3`)
 
-Feasible engineering change completion is reported **separately** from unsafe/infeasible rejection accuracy across **360 held-out tasks** spanning 20 unseen mechanical assembly families (`220` feasible edits + `140` unsafe/infeasible/stale rejections), audited by a fresh `IndependentBRepAuditor` with zero oracle leakage:
+Feasible engineering change completion is reported **separately** from unsafe/infeasible rejection accuracy across **360 held-out tasks** spanning 20 unseen mechanical assembly families (`220` feasible edits + `140` unsafe/infeasible/stale rejections), audited by a fresh `IndependentBRepAuditor` with zero oracle leakage. *(Note: `corpus_v2` informed the 47-failure diagnosis and state-machine redesign; **`corpus_v3_semantic`** was generated strictly after engine freeze as the untouched generalization benchmark.)*
 
 | Evaluation Set & Architecture | Model | Overall Complete (95% CI) | Feasible Edits Completed (95% CI) | Unsafe/Infeasible Rejected | Unauth / Invalid | LLM Rate | Cost |
 |---|---|---:|---:|---:|---:|---:|---:|
@@ -45,7 +45,7 @@ Feasible engineering change completion is reported **separately** from unsafe/in
 
 ### 2. Measured Engineering Workflow Productivity (`runs/productivity_study/summary.json`)
 
-Executed across **10 representative single-assembly mechanical ECOs** (mounting-hole relocation, fastener spacing, bracket resize, clearance propagation, flange/cover/thermal/robotic interfaces) plus **2 assembly-wide 12–16 part swarm refreshes** on identical starting assemblies and `IndependentBRepAuditor` criteria (directly measured discrete CAD operations, rebuilds, and rework — **zero fabricated human clock time**; ready-to-run human participant harness at `scripts/run_human_cad_study.py`):
+Executed across **10 representative single-assembly mechanical ECOs** (8/10 requiring coupled multi-component updates across mounting-hole relocation, fastener spacing, bracket resize, clearance propagation, flange/cover/thermal/robotic interfaces) plus **2 assembly-wide 12–16 part swarm refreshes** on identical starting assemblies and `IndependentBRepAuditor` criteria. Rebuilds, coupled-mate rework loops, first-pass validity, and LLM/OCCT latencies are directly executed; discrete operation counts are deterministically executed and counted under the published operation-accounting model (`docs/productivity_study_protocol.md`) with **zero fabricated human clock time** (ready-to-run human participant harness at `scripts/run_human_cad_study.py`):
 
 | Workflow | Valid Revision | First-Pass Valid | Zero Violations | Total Ops | Mean Ops/ECO | Manual CAD Steps | Rebuild Cycles | Rework Loops |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -54,7 +54,7 @@ Executed across **10 representative single-assembly mechanical ECOs** (mounting-
 | **`datum_autonomous_workflow`** | **100.0%** | **100.0% (+80 pp)** | **100.0%** | **20** | **2.0** | **0** | **10** | **0** |
 
 - **9.00× fewer discrete CAD operations** vs. interactive step-by-step CAD (`180 → 20`) and **5.10× fewer** vs. conventional single-pass scripting (`102 → 20`), with **3.00× fewer B-Rep rebuild cycles** and **0 rework loops** (conventional single-pass scripts broke coupled mates on 8/10 ECOs).
-- **End-to-End NL ECO → Parallel Swarm** (separating live `gpt-4.1-mini` NL intake from warm-pool 8-worker OCCT execution): `ev_battery_pack` (16 parts) **2.51× kernel speedup** (`770.7 → 306.8 ms`) / **1.33× E2E with live LLM intake** (`1,875.8 → 1,411.9 ms`, 0 violations); `robotic_gantry` (12 parts) **1.58× kernel** / **1.11× E2E** (0 violations).
+- **End-to-End NL ECO → Parallel Swarm** (separating live `gpt-4.1-mini` NL intake from warm-pool 8-worker OCCT execution): `ev_battery_pack` (16 parts) **2.79× kernel speedup** (`739.4 → 264.6 ms`) / **1.31× E2E with live LLM intake** (`2,006.9 → 1,532.1 ms`, 0 violations); `robotic_gantry` (12 parts) **2.85× kernel** / **1.22× E2E** (0 violations).
 
 ### 3. 3D Engineering Review Console & PostgreSQL Load Test (`runs/build2_load_test/summary.json`)
 

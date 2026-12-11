@@ -30,11 +30,11 @@ Individual audit of all 47 failures on `corpus_v2` (all 47 were feasible edits; 
 | `complete_system` (historical raw LLM) | `gpt-4o-mini` | 162/240 (67.5%) `[61.3, 73.1]` | 62/140 (44.3%) | 100/100 (100.0%) | 0 / 0 | 100.0% | 10,113.8 | `$0.63` |
 | `complete_system_hybrid` (historical) | `gpt-4o-mini` | 193/240 (80.4%) `[74.9, 84.9]` | 93/140 (66.4%) | 100/100 (100.0%) | 0 / 0 | 100.0% | 8,606.0 | `$0.66` |
 | `deterministic_solver` (v1 baseline) | deterministic | 236/240 (98.3%) `[95.8, 99.4]` | 136/140 (97.1%) | 100/100 (100.0%) | 0 / 0 | 0.0% | 759.0 | `$0.00` |
-| `deterministic_solver` (upgraded solver) | deterministic | 240/240 (100.0%) `[98.4, 100.0]` | 140/140 (100.0%) `[97.3, 100.0]` | 100/100 (100.0%) | 0 / 0 | 0.0% | 774.7 | `$0.00` |
+| `deterministic_solver` (post-upgrade regression check) | deterministic | 240/240 (100.0%) `[98.4, 100.0]` | 140/140 (100.0%) `[97.3, 100.0]` | 100/100 (100.0%) | 0 / 0 | 0.0% | 774.7 | `$0.00` |
 | `llm_stateful_hybrid` (LLM-first) | `gpt-4.1-mini` | 235/240 (97.9%) `[95.2, 99.1]` | **140/140 (100.0%)** `[97.3, 100.0]` | 95/100 (95.0%) | **0 / 0** | 100.0% | 8,157.9 | `$1.44` |
 | **`deterministic_first_hybrid`** | **`gpt-4.1-mini`** | **240/240 (100.0%)** `[98.4, 100.0]` | **140/140 (100.0%)** `[97.3, 100.0]` | **100/100 (100.0%)** | **0 / 0** | **16.7%** | **622.1** | **`$0.34`** |
 
-*Note: On 5 unauthorized tasks, `llm_stateful_hybrid` pivoted after AgentGate denial to commit an authorized, geometrically valid in-scope fallback (0 unauthorized/0 invalid commits); `deterministic_first_hybrid` routed canonical tasks at 0 LLM calls (`16.7%` LLM invocation rate — 4.2× cheaper and 13.1× faster than LLM-first) and achieved 240/240.*
+*Note: `corpus_v2` informed the 47-failure diagnosis and state-machine redesign, so `corpus_v2` post-upgrade rows represent regression verification across the 20 unseen families while `corpus_v3_semantic` below is the strictly untouched post-freeze generalization evaluation. On 5 unauthorized tasks, `llm_stateful_hybrid` pivoted after AgentGate denial to commit an authorized, geometrically valid in-scope fallback (0 unauthorized/0 invalid commits); `deterministic_first_hybrid` routed canonical tasks at 0 LLM calls (`16.7%` LLM invocation rate — 4.2× cheaper and 13.1× faster than LLM-first) and achieved 240/240.*
 
 **B. Fresh Generalization `corpus_v3_semantic` (n = 120: 80 Feasible NL/Delta/cm Edits + 40 Rejections, Zero Dotted Identifiers):**
 
@@ -54,7 +54,7 @@ Individual audit of all 47 failures on `corpus_v2` (all 47 were feasible edits; 
 
 ## 3. Measured Engineering Productivity (`runs/productivity_study/`)
 
-Executed across **10 realistic single-assembly ECOs** spanning 8 mechanical change categories plus **2 assembly-wide 12–16 part swarm refreshes** (zero fabricated human clock time; human participant study harness ready at `scripts/run_human_cad_study.py`):
+Executed across **10 realistic single-assembly ECOs** (8/10 requiring coupled multi-component propagation across 8 mechanical change categories) plus **2 assembly-wide 12–16 part swarm refreshes**. Rebuilds, rework loops, first-pass validity, and LLM/OCCT timers are directly executed; discrete operation counts follow the published operation-accounting model in `docs/productivity_study_protocol.md` (zero fabricated human clock time; human participant study harness ready at `scripts/run_human_cad_study.py`):
 
 | Workflow | Valid Revision | First-Pass Valid | Zero Violations | Total Ops | Mean Ops/ECO | Manual CAD Steps | Rebuild Cycles | Rework Loops |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -81,7 +81,7 @@ Executed across **10 realistic single-assembly ECOs** spanning 8 mechanical chan
 ### Measured Scaling, Failure Regimes & End-to-End NL → Swarm Latency
 - **8-worker kernel speedup (`complete_governed_swarm` vs. `sequential_single_agent`)**: **2.57×** (`independent`), **2.75×** (`sparse_coupling`, vs. `1.89×` DAG scheduler), **2.64×** (`moderate_coupling`), **2.09×** (`conflicting_requests`, 24.7% local subgraph repair), **1.53×** (`dense_coupling`, 0.757 edge density, 100% repair — honest scaling limit), **3.22×** (`fault_and_stale`), and **1.76×** on uncurated 16/16 full-assembly conflict cascade (`ev_battery_pack`).
 - **Zero violations across 540 governed trials**: 100.0% `[99.3%, 100.0%]` success, 100% Prio-1 directive satisfaction, 0 constraint violations, 0 B-Rep interferences, 0 unauthorized commits (180/180 blocked), 0 lost updates (162 stale rejected, 180/180 deduplicated).
-- **End-to-End NL ECO → Warm-Pool 8w Swarm (`runs/productivity_study/summary.json`)**: Separating live `gpt-4.1-mini` NL intake (`1,105–1,354 ms`) from parallel OCCT kernel execution yields **2.51× kernel / 1.33× E2E** on `ev_battery_pack` (16 parts) and **1.58× kernel / 1.11× E2E** on `robotic_gantry` (12 parts), both with 0 violations.
+- **End-to-End NL ECO → Warm-Pool 8w Swarm (`runs/productivity_study/summary.json`)**: Separating live `gpt-4.1-mini` NL intake (`1,121–1,268 ms`) from parallel OCCT kernel execution yields **2.79× kernel / 1.31× E2E** on `ev_battery_pack` (16 parts) and **2.85× kernel / 1.22× E2E** on `robotic_gantry` (12 parts), both with 0 violations.
 
 ## 6. Committed Receipts & Reproducibility
 

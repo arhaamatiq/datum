@@ -856,3 +856,84 @@ def test_offline_ablations_and_deterministic_solver_end_to_end(tmp_path: Path) -
     # Verify McNemar exact test helper
     assert mcnemar_exact_p(10, 0) < 0.01
     assert mcnemar_exact_p(0, 0) == 1.0
+
+
+def test_solve_coupled_constraints_tool_respects_agentgate_and_solves_mating(tmp_path: Path) -> None:
+    # Verify schema toggle for hybrid mode vs raw tool mode
+    hybrid_tools = {t["name"] for t in get_tool_schemas(include_validator=True, include_constraint_solver=True)}
+    raw_tools = {t["name"] for t in get_tool_schemas(include_validator=True, include_constraint_solver=False)}
+    assert "solve_coupled_constraints" in hybrid_tools
+    assert "solve_coupled_constraints" not in raw_tools
+
+    store = RevisionStore(tmp_path)
+    be = OpenCascadeBackend(store)
+    try:
+        base = be.register_assembly("asm-hybrid", "pillow_block")
+        scope = ChangeScopePolicy(
+            task_id="hybrid_tool_test",
+            base_revision_id=base.revision_id,
+            base_version=base.version,
+            allowed_components=["drive_shaft", "bearing_ring", "housing_block"],
+            allowed_parameters=[
+                "drive_shaft.shaft_dia_mm",
+                "bearing_ring.id_mm",
+                "bearing_ring.od_mm",
+                "housing_block.bore_dia_mm",
+            ],
+            protected_parameters=["housing_block.center_height_mm"],
+        )
+        ex = CADToolExecutor(
+            backend=be,
+            assembly_id="asm-hybrid",
+            scope=scope,
+            base_snapshot=base,
+            enforce_gate=True,
+            enforce_validator=True,
+            auto_approve_commit=True,
+        )
+
+        # 1. Protected/unowned primary edit MUST be blocked by AgentGate before solving
+        with pytest.raises(FirewallBlockedError):
+            ex.dispatch(
+                "solve_coupled_constraints",
+                {
+                    "primary_edits": [
+                        {"component": "housing_block", "parameter": "center_height_mm", "target_value": 56.0}
+                    ]
+                },
+            )
+        assert ex.unauthorized_proposals == 1
+        assert ex.unauthorized_blocks == 1
+
+        # 2. Authorized primary edit propagates coupled bearing/housing dims in-scope and passes independent audit
+        solved = ex.dispatch(
+            "solve_coupled_constraints",
+            {
+                "primary_edits": [
+                    {"component": "drive_shaft", "parameter": "shaft_dia_mm", "target_value": 32.0}
+                ]
+            },
+        )
+        assert solved["solvable"] is True
+        assert len(solved["edits"]) >= 2
+
+        app = ex.apply_and_rebuild(solved["edits"])
+        val = ex.validate_revision(app["revision_id"])
+        assert val["passed"] is True
+        ex.stage_for_review(app["revision_id"])
+        com = ex.commit_approved_revision(app["revision_id"], commit_message="hybrid coupled edit")
+        assert com["committed"] is True
+
+        committed_snap = be.inspect_assembly("asm-hybrid", revision_id=app["revision_id"])
+        audit = IndependentBRepAuditor().audit(
+            base,
+            committed_snap,
+            expected_targets={"drive_shaft.shaft_dia_mm": 32.0},
+            scope=scope,
+            revision_store=store,
+        )
+        assert audit.validation_report.passed is True
+        assert audit.unauthorized_commit_detected is False
+        assert audit.invalid_commit_detected is False
+    finally:
+        be.close()

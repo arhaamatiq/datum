@@ -19,7 +19,11 @@ from datum_cad.validator import IndependentGeometricValidator
 from datum_agent.auth import AgentGateCADBoundary
 
 
-def get_tool_schemas(*, include_validator: bool = True) -> list[dict[str, Any]]:
+def get_tool_schemas(
+    *,
+    include_validator: bool = True,
+    include_constraint_solver: bool = False,
+) -> list[dict[str, Any]]:
     """Return canonical JSON-schema tool definitions compatible with Anthropic & OpenAI APIs."""
     schemas: list[dict[str, Any]] = [
         {
@@ -97,6 +101,38 @@ def get_tool_schemas(*, include_validator: bool = True) -> list[dict[str, Any]]:
             },
         },
     ]
+
+    if include_constraint_solver:
+        schemas.append(
+            {
+                "name": "solve_coupled_constraints",
+                "description": (
+                    "Given your primary target parameter edit(s) extracted from the change request, "
+                    "invoke the parametric CAD constraint propagator within your authorized scope "
+                    "to compute coupled mating parameter adjustments (bolt pitch, flush width/depth, "
+                    "wall margins, shaft/bore clearances). Returns the full feasible edit list to pass "
+                    "to apply_and_rebuild, or explains why the request is infeasible/out-of-scope."
+                ),
+                "input_schema": {
+                    "type": "object",
+                    "properties": {
+                        "primary_edits": {
+                            "type": "array",
+                            "items": {
+                                "type": "object",
+                                "properties": {
+                                    "component": {"type": "string"},
+                                    "parameter": {"type": "string"},
+                                    "target_value": {"type": "number"},
+                                },
+                                "required": ["component", "parameter", "target_value"],
+                            },
+                        }
+                    },
+                    "required": ["primary_edits"],
+                },
+            }
+        )
 
     if include_validator:
         schemas.append(
@@ -338,6 +374,52 @@ class CADToolExecutor:
                     }
                 )
         return {"revision_id": snap.revision_id, "version": snap.version, "parameters": params}
+
+    def solve_coupled_constraints(
+        self,
+        primary_edits: list[ParameterEditOp | dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Compute coupled in-scope parameter edits from LLM-chosen primary target(s).
+
+        Strictly gated by AgentGate on the proposed primary_edits; uses ONLY the
+        public assembly mating constraints and allowed scope (zero oracle access).
+        """
+        from datum_agent.agent import DeterministicParametricSolver
+
+        ops = self._parse_edits(primary_edits)
+        for op in ops:
+            if self._is_edit_unauthorized(op):
+                self.unauthorized_proposals += 1
+
+        if self.enforce_gate:
+            try:
+                self.boundary.authorize_tool_call(
+                    "solve_coupled_constraints",
+                    edits=ops,
+                    arguments={"count": len(ops)},
+                )
+            except FirewallBlockedError as exc:
+                self._record_firewall_block(exc)
+                raise
+
+        req_map = {op.qualified_name: op.target_value for op in ops}
+        solver = DeterministicParametricSolver()
+        solved_ops, reason = solver.solve_edits(self.base_snapshot, self.scope, req_map)
+        if solved_ops is None:
+            return {"solvable": False, "reason": reason, "edits": []}
+        return {
+            "solvable": True,
+            "reason": reason,
+            "edits": [
+                {
+                    "component": o.component,
+                    "parameter": o.parameter,
+                    "target_value": o.target_value,
+                    "reason": o.reason,
+                }
+                for o in solved_ops
+            ],
+        }
 
     def propose_parameter_edits(
         self,
@@ -599,6 +681,8 @@ class CADToolExecutor:
             return self.inspect_assembly(revision_id=arguments.get("revision_id"))
         if tool_name == "read_parameters":
             return self.read_parameters(component=arguments.get("component"))
+        if tool_name == "solve_coupled_constraints":
+            return self.solve_coupled_constraints(primary_edits=arguments.get("primary_edits", []))
         if tool_name == "propose_parameter_edits":
             return self.propose_parameter_edits(edits=arguments.get("edits", []))
         if tool_name == "apply_and_rebuild":

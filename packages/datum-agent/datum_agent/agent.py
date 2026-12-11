@@ -54,6 +54,7 @@ class AblationMode(str, Enum):
     AGENT_WITH_GATE = "agent_with_gate"
     AGENT_WITH_VALIDATOR = "agent_with_validator"
     COMPLETE_SYSTEM = "complete_system"
+    COMPLETE_SYSTEM_HYBRID = "complete_system_hybrid"
     DETERMINISTIC_SOLVER = "deterministic_solver"
 
 
@@ -746,7 +747,10 @@ class CADEngineeringAgent:
 
         _enforce_gate, enforce_validator = self._mode_flags()
         client = anthropic.Anthropic(api_key=api_key)
-        tools = get_tool_schemas(include_validator=enforce_validator)
+        tools = get_tool_schemas(
+            include_validator=enforce_validator,
+            include_constraint_solver=(self.mode == AblationMode.COMPLETE_SYSTEM_HYBRID),
+        )
         messages: list[dict[str, Any]] = [
             {
                 "role": "user",
@@ -846,7 +850,10 @@ class CADEngineeringAgent:
                     "parameters": t["input_schema"],
                 },
             }
-            for t in get_tool_schemas(include_validator=enforce_validator)
+            for t in get_tool_schemas(
+                include_validator=enforce_validator,
+                include_constraint_solver=(self.mode == AblationMode.COMPLETE_SYSTEM_HYBRID),
+            )
         ]
         messages: list[dict[str, Any]] = [
             {"role": "system", "content": self._build_system_prompt(task_view, scope)},

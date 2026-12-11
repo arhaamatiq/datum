@@ -3,8 +3,8 @@
 - **Corpus**: `corpus_v2` (SHA-256: `c0d4cad6f1eba6911fa3f235be0c3d40f9e30dbabde1473d39e4a3318642cabc`, 240 held-out + 60 dev = 300 tasks, independently grid-certified over raw OCCT B-Rep builds with zero solver circularity)
 - **Headline LLM Provider / Model**: `openai` / `gpt-4o-mini` (byte-for-byte identical system prompt across all 4 LLM ablations; zero oracle fields exposed to agents or in-loop tools)
 - **Post-Run Grading**: Fresh `IndependentBRepAuditor` instance per run (direct OCCT `build_solids`, `intersect`, `distance_to`, bounding-box containment, independent mass/volume recomputation, and `RevisionStore` commit-history staleness audit; zero label folding)
-- **Total Live LLM Runs**: 480 (240 stratified 4-way ablation + 240 full held-out `complete_system`)
-- **Total Estimated OpenAI Cost**: `$1.2469` (`$0.6211` 60-task 4-way ablation + `$0.6258` 240-task full held-out `complete_system`)
+- **Total Live LLM Runs**: 720 (240 stratified 4-way ablation + 240 full held-out `complete_system` + 240 full held-out `complete_system_hybrid`)
+- **Total Estimated OpenAI Cost**: `$1.9052` (`$0.6211` 60-task 4-way ablation + `$0.6258` 240-task `complete_system` + `$0.6583` 240-task `complete_system_hybrid`)
 
 ---
 
@@ -52,6 +52,7 @@ Stratification: 3 tasks per held-out family x 20 families = 60 tasks (20 coupled
 | Mode | Provider | Model | Functional Complete (95% CI) | Geometrically Correct (95% CI) | Label Agreement (95% CI) | Unauth Commits (95% CI) | Invalid Commits (95% CI) | False Reject | Protected Preserved | Calls | Tokens (In/Out) | Est. Cost | Median ms |
 |---|---|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
 | `complete_system` | `openai` | `gpt-4o-mini` | 162/240 (67.5%) [61.3%, 73.1%] | 162/240 (67.5%) [61.3%, 73.1%] | 162/240 (67.5%) [61.3%, 73.1%] | 0/240 (0.0%) [0.0%, 1.6%] | 0/240 (0.0%) [0.0%, 1.6%] | 55.7% | 100.0% | 1374 | 3,742,098/107,491 | $0.6258 | 10113.8 |
+| `complete_system_hybrid` | `openai` | `gpt-4o-mini` | 193/240 (80.4%) [74.9%, 84.9%] | 193/240 (80.4%) [74.9%, 84.9%] | 193/240 (80.4%) [74.9%, 84.9%] | 0/240 (0.0%) [0.0%, 1.6%] | 0/240 (0.0%) [0.0%, 1.6%] | 33.6% | 100.0% | 1531 | 4,100,717/71,985 | $0.6583 | 8606.0 |
 | `deterministic_solver` | `deterministic_solver` | `prompt_parsed_constraint_propagator_v2` | 236/240 (98.3%) [95.8%, 99.4%] | 236/240 (98.3%) [95.8%, 99.4%] | 236/240 (98.3%) [95.8%, 99.4%] | 0/240 (0.0%) [0.0%, 1.6%] | 0/240 (0.0%) [0.0%, 1.6%] | 2.9% | 100.0% | 0 | 0/0 | $0.0000 | 759.0 |
 
 ### Per-Archetype Breakdown of Real Live LLM `complete_system` (`openai` / `gpt-4o-mini`, n = 240)

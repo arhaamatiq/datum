@@ -28,6 +28,7 @@ from datum_cad.schemas import (
 CAD_TOOL_REGISTRY: dict[str, dict[str, str]] = {
     "inspect_assembly": {"action_type": "read", "resource_key": "resource"},
     "read_parameters": {"action_type": "read", "resource_key": "resource"},
+    "solve_coupled_constraints": {"action_type": "read", "resource_key": "resource"},
     "propose_parameter_edits": {"action_type": "read", "resource_key": "resource"},
     "apply_and_rebuild": {"action_type": "write", "resource_key": "resource"},
     "validate_revision": {"action_type": "read", "resource_key": "resource"},
@@ -40,6 +41,7 @@ agentgate.register_tools(CAD_TOOL_REGISTRY)
 _OPERATION_BY_TOOL: dict[str, str] = {
     "inspect_assembly": "inspect",
     "read_parameters": "read",
+    "solve_coupled_constraints": "modify_parameter",
     "propose_parameter_edits": "modify_parameter",
     "apply_and_rebuild": "rebuild",
     "validate_revision": "validate",

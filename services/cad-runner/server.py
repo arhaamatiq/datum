@@ -14,7 +14,6 @@ import os
 import re
 import time
 import uuid
-from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -22,7 +21,7 @@ import psycopg
 from fastapi import FastAPI, HTTPException
 from pydantic import BaseModel, Field
 
-from datum_agent.agent import AblationMode, CADEngineeringAgent, DeterministicParametricSolver
+from datum_agent.agent import AblationMode, CADEngineeringAgent
 from datum_cad.families import FAMILY_REGISTRY, get_family
 from datum_cad.opencascade import OpenCascadeBackend
 from datum_cad.schemas import (
@@ -30,7 +29,6 @@ from datum_cad.schemas import (
     ChangeScopePolicy,
     ParameterEditOp,
 )
-from datum_cad.validator import IndependentGeometricValidator
 from datum_swarm.baselines import run_baseline
 from datum_swarm.models import BaselineKind, CouplingRegime
 from datum_swarm.workloads import create_swarm_task

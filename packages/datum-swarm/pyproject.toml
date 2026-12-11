@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "datum-swarm"
+version = "0.1.0"
+description = "Dependency-aware parallel CAD coordination, minimal information routing, optimistic concurrency control, and selective local conflict repair."
+requires-python = ">=3.11"
+dependencies = [
+    "build123d>=0.9.0",
+    "pydantic>=2.0",
+    "numpy>=1.26",
+    "scipy>=1.13",
+    "agentgate-py>=0.2.0",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["datum_swarm*"]

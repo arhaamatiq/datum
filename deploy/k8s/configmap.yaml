@@ -1,0 +1,26 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: datum-config
+  namespace: datum
+data:
+  POSTGRES_DB: "datum"
+  POSTGRES_USER: "datum"
+  EXCHANGE_HTTP_ADDR: ":8090"
+  EXCHANGE_GRPC_ADDR: ":50061"
+  EXCHANGE_URL: "http://datum-exchange.datum.svc.cluster.local:8090"
+  NEXT_PUBLIC_EXCHANGE_URL: "http://localhost:8090"
+  CAD_RUNNER_URL: "http://datum-cad-runner.datum.svc.cluster.local:8095"
+  CORS_ORIGIN: "*"
+  PG_POOL_MAX: "25"
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: datum-secrets
+  namespace: datum
+type: Opaque
+stringData:
+  POSTGRES_PASSWORD: "change-me-in-production"
+  DATABASE_URL: "postgres://datum:change-me-in-production@datum-postgres.datum.svc.cluster.local:5432/datum?sslmode=disable"
+  AUTH_SECRET: "change-me-in-production-hmac-secret"

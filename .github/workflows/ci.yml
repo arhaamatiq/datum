@@ -1,0 +1,114 @@
+name: Datum CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  console-build-and-migrations:
+    name: Next.js Console, Drizzle Schema & Advisory-Locked Migrations
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: datum
+          POSTGRES_USER: datum
+          POSTGRES_PASSWORD: datum_dev
+        ports:
+          - 55442:5432
+        options: >-
+          --health-cmd="pg_isready -U datum -d datum"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgres://datum:datum_dev@localhost:55442/datum?sslmode=disable
+      PGHOST: localhost
+      PGPORT: "55442"
+      PGUSER: datum
+      PGPASSWORD: datum_dev
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: apps/console/package-lock.json
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install Console Dependencies
+        working-directory: apps/console
+        run: npm ci --no-audit --no-fund
+
+      - name: TypeScript Typecheck & Next.js Production Build
+        working-directory: apps/console
+        run: |
+          npm run typecheck
+          npm run build
+
+      - name: Apply Advisory-Locked Migrations & Seed
+        working-directory: apps/console
+        run: |
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Run Concurrent & Interrupted Migration Recovery Suite
+        run: |
+          python3 -m pip install --quiet "psycopg[binary]"
+          python3 scripts/test_migrations.py
+
+  go-exchange-service:
+    name: Go Exchange Service (REST, SSE & gRPC)
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_DB: datum
+          POSTGRES_USER: datum
+          POSTGRES_PASSWORD: datum_dev
+        ports:
+          - 55442:5432
+        options: >-
+          --health-cmd="pg_isready -U datum -d datum"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=10
+
+    env:
+      DATABASE_URL: postgres://datum:datum_dev@localhost:55442/datum?sslmode=disable
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+          cache-dependency-path: services/exchange/go.sum
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Prepare PostgreSQL Schema & Seed
+        working-directory: apps/console
+        run: |
+          npm ci --no-audit --no-fund
+          npm run db:migrate
+          npm run db:seed
+
+      - name: Go Vet, Race Tests & Binary Build
+        working-directory: services/exchange
+        run: |
+          go vet ./...
+          go test -race -v ./...
+          go build -o bin/exchange ./cmd/exchange

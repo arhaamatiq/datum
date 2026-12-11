@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: datum-exchange
+  namespace: datum
+  labels:
+    app: datum-exchange
+spec:
+  replicas: 2
+  selector:
+    matchLabels:
+      app: datum-exchange
+  template:
+    metadata:
+      labels:
+        app: datum-exchange
+      annotations:
+        prometheus.io/scrape: "true"
+        prometheus.io/port: "8090"
+        prometheus.io/path: "/metrics"
+    spec:
+      containers:
+        - name: exchange
+          image: datum/exchange:latest
+          imagePullPolicy: IfNotPresent
+          ports:
+            - name: http-sse
+              containerPort: 8090
+            - name: grpc
+              containerPort: 50061
+          envFrom:
+            - configMapRef:
+                name: datum-config
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: datum-secrets
+                  key: DATABASE_URL
+            - name: AUTH_SECRET
+              valueFrom:
+                secretKeyRef:
+                  name: datum-secrets
+                  key: AUTH_SECRET
+          resources:
+            requests:
+              cpu: "200m"
+              memory: "128Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: http-sse
+            initialDelaySeconds: 3
+            periodSeconds: 5
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: http-sse
+            initialDelaySeconds: 10
+            periodSeconds: 15
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: datum-exchange
+  namespace: datum
+spec:
+  selector:
+    app: datum-exchange
+  ports:
+    - name: http-sse
+      port: 8090
+      targetPort: 8090
+    - name: grpc
+      port: 50061
+      targetPort: 50061
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: datum-exchange-hpa
+  namespace: datum
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: datum-exchange
+  minReplicas: 2
+  maxReplicas: 8
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

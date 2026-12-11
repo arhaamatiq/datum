@@ -1,0 +1,81 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    container_name: datum-postgres
+    restart: unless-stopped
+    ports:
+      - "55442:5432"
+    environment:
+      POSTGRES_DB: datum
+      POSTGRES_USER: datum
+      POSTGRES_PASSWORD: datum_dev
+    command:
+      - postgres
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=128MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - max_connections=200
+      - -c
+      - random_page_cost=1.1
+    volumes:
+      - datum_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U datum -d datum"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+
+  exchange:
+    build:
+      context: ./services/exchange
+      dockerfile: Dockerfile
+    container_name: datum-exchange
+    restart: unless-stopped
+    ports:
+      - "8090:8090"
+      - "50061:50061"
+    environment:
+      DATABASE_URL: postgres://datum:datum_dev@postgres:5432/datum?sslmode=disable
+      EXCHANGE_HTTP_ADDR: ":8090"
+      EXCHANGE_GRPC_ADDR: ":50061"
+      CAD_RUNNER_URL: "http://host.docker.internal:8095"
+      AUTH_SECRET: "datum-dev-hmac-secret-2026"
+      CORS_ORIGIN: "http://localhost:3010"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:8090/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  console:
+    build:
+      context: ./apps/console
+      dockerfile: Dockerfile
+    container_name: datum-console
+    restart: unless-stopped
+    ports:
+      - "3010:3010"
+    environment:
+      DATABASE_URL: postgres://datum:datum_dev@postgres:5432/datum?sslmode=disable
+      EXCHANGE_URL: "http://exchange:8090"
+      NEXT_PUBLIC_EXCHANGE_URL: "http://localhost:8090"
+      AUTH_SECRET: "datum-dev-hmac-secret-2026"
+      PORT: "3010"
+      HOSTNAME: "0.0.0.0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      exchange:
+        condition: service_started
+
+volumes:
+  datum_pgdata:

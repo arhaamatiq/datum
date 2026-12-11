@@ -1,0 +1,132 @@
+syntax = "proto3";
+
+package datum.exchange.v1;
+
+option go_package = "github.com/arhaamatiq/datum/services/exchange/proto;exchangepb";
+
+// ExchangeService provides low-latency gRPC access to Datum engineering
+// assemblies, recursive component impact queries, atomic revision commits,
+// rollbacks, change-request execution, and real-time event streaming.
+service ExchangeService {
+  rpc Health(HealthRequest) returns (HealthResponse);
+  rpc ListAssemblies(ListAssembliesRequest) returns (ListAssembliesResponse);
+  rpc GetComponentImpact(ImpactRequest) returns (ImpactResponse);
+  rpc CommitRevision(CommitRevisionRequest) returns (CommitRevisionResponse);
+  rpc RestoreRevision(RestoreRevisionRequest) returns (RestoreRevisionResponse);
+  rpc ExecuteChangeRequest(ExecuteChangeRequestMsg) returns (ExecuteChangeResponse);
+  rpc StreamEvents(StreamEventsRequest) returns (stream ExchangeEventMsg);
+}
+
+message HealthRequest {}
+
+message HealthResponse {
+  string status = 1;
+  bool database_ok = 2;
+  int64 active_subscribers = 3;
+}
+
+message ListAssembliesRequest {
+  int32 limit = 1;
+  string status_filter = 2;
+}
+
+message AssemblySummary {
+  string id = 1;
+  string slug = 2;
+  string name = 3;
+  string family = 4;
+  string backend = 5;
+  int32 current_version = 6;
+  string current_revision_id = 7;
+  string status = 8;
+}
+
+message ListAssembliesResponse {
+  repeated AssemblySummary assemblies = 1;
+}
+
+message ImpactRequest {
+  string assembly_id = 1;
+  string component_key = 2;
+}
+
+message ImpactNode {
+  string component_id = 1;
+  string component_key = 2;
+  string component_name = 3;
+  string owner_group = 4;
+  string material = 5;
+  int32 depth = 6;
+  string constraint_kind = 7;
+  double min_clearance_mm = 8;
+  double tolerance_mm = 9;
+  repeated string impact_path = 10;
+  string via_params_json = 11;
+}
+
+message ImpactResponse {
+  string assembly_id = 1;
+  string origin_component_key = 2;
+  repeated ImpactNode impacted = 3;
+}
+
+message CommitRevisionRequest {
+  string revision_id = 1;
+  int32 expected_version = 2;
+  string reviewer = 3;
+  string comment = 4;
+}
+
+message CommitRevisionResponse {
+  string revision_id = 1;
+  string assembly_id = 2;
+  int32 new_version = 3;
+  string decision_id = 4;
+  string audit_event_id = 5;
+  int64 outbox_id = 6;
+  string committed_at = 7;
+}
+
+message RestoreRevisionRequest {
+  string assembly_id = 1;
+  string target_revision_id = 2;
+  string reviewer = 3;
+  string comment = 4;
+}
+
+message RestoreRevisionResponse {
+  string assembly_id = 1;
+  string restored_revision_id = 2;
+  string previous_revision_id = 3;
+  int32 new_version = 4;
+  string audit_event_id = 5;
+  int64 outbox_id = 6;
+}
+
+message ExecuteChangeRequestMsg {
+  string change_request_id = 1;
+  string mode = 2;
+  int32 agent_count = 3;
+  string backend = 4;
+}
+
+message ExecuteChangeResponse {
+  string execution_run_id = 1;
+  string change_request_id = 2;
+  string revision_id = 3;
+  string status = 4;
+  bool validation_passed = 5;
+}
+
+message StreamEventsRequest {
+  int64 last_event_id = 1;
+  string assembly_id = 2;
+}
+
+message ExchangeEventMsg {
+  int64 id = 1;
+  string event_type = 2;
+  string aggregate_id = 3;
+  string payload_json = 4;
+  string created_at = 5;
+}

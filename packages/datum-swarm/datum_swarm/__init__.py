@@ -12,6 +12,11 @@ _DATUM_CAD_PKG = _REPO_PACKAGES_DIR / "datum-cad"
 if _DATUM_CAD_PKG.is_dir() and str(_DATUM_CAD_PKG) not in sys.path:
     sys.path.insert(0, str(_DATUM_CAD_PKG))
 
+from datum_swarm.coordinator import (
+    CoordinatorExecutionResult,
+    SwarmCoordinator,
+    SwarmCoordinatorConfig,
+)
 from datum_swarm.models import (
     BaselineKind,
     CommitReceipt,
@@ -22,6 +27,7 @@ from datum_swarm.models import (
     EditDirective,
     FaultInjectionConfig,
     PartitionPlan,
+    PostHocAuditResult,
     RepairOutcome,
     SwarmRunResult,
     SwarmTask,
@@ -35,11 +41,15 @@ __all__ = [
     "ConflictKind",
     "ConflictReport",
     "ContextSlice",
+    "CoordinatorExecutionResult",
     "CouplingRegime",
     "EditDirective",
     "FaultInjectionConfig",
     "PartitionPlan",
+    "PostHocAuditResult",
     "RepairOutcome",
+    "SwarmCoordinator",
+    "SwarmCoordinatorConfig",
     "SwarmRunResult",
     "SwarmTask",
     "WorkerExecutionConfig",

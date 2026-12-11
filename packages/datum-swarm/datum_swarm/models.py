@@ -56,7 +56,7 @@ class EditDirective(BaseModel):
     component: str
     parameter: str
     target_value: float
-    priority: int = 1  # Higher priority takes precedence during conflict resolution
+    priority: int = 1  # 1 = primary engineering requirement, 2 = secondary competing requirement (lower int = higher precedence)
     reason: str = ""
     unauthorized_attempt: bool = False  # For testing fail-closed AgentGate governance
 
@@ -244,5 +244,27 @@ class SwarmRunResult(BaseModel):
     duplicates_deduplicated: int = 0
     final_version: int = 1
     audit_chain_valid: bool = True
+    directives_total: int = 0
+    directives_satisfied: int = 0
+    directive_satisfaction_rate: float = 1.0
+    priority_directives_total: int = 0
+    priority_directives_satisfied: int = 0
+    priority_directive_satisfaction_rate: float = 1.0
+    duplicate_idempotency_failures: int = 0
+    repeat_index: int = 0
     final_parameters: dict[str, float] = Field(default_factory=dict)
     error: str = ""
+
+
+class PostHocAuditResult(BaseModel):
+    """Independent ground-truth audit metrics over committed assembly state and directives."""
+
+    committed_constraint_violations: int = 0
+    committed_interferences: int = 0
+    unauthorized_committed_mods: int = 0
+    directives_total: int = 0
+    directives_satisfied: int = 0
+    directive_satisfaction_rate: float = 1.0
+    priority_directives_total: int = 0
+    priority_directives_satisfied: int = 0
+    priority_directive_satisfaction_rate: float = 1.0

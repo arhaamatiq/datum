@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import math
-from collections import defaultdict, deque
+from collections import deque
 
 from datum_cad.schemas import AssemblySnapshot, MatingConstraint
 
@@ -95,30 +95,35 @@ class DependencyGraph:
     def topological_waves(self, directives: list[EditDirective] | None = None) -> list[list[str]]:
         """Compute deterministic acyclic wave layering for DAG scheduling and optimal sequential order."""
         directives = directives or []
-        prio: dict[str, int] = defaultdict(int)
+        constraint_params: set[str] = {
+            qp for c in self.constraints for qp in c.params_involved if "." in qp
+        }
+        coupled_prio: dict[str, int] = {}
+        overall_prio: dict[str, int] = {}
         for d in directives:
-            if not d.unauthorized_attempt:
-                prio[d.component] = max(prio[d.component], d.priority)
+            if d.unauthorized_attempt:
+                continue
+            overall_prio[d.component] = min(overall_prio.get(d.component, 999), d.priority)
+            if d.qualified_name in constraint_params:
+                coupled_prio[d.component] = min(coupled_prio.get(d.component, 999), d.priority)
 
         # Build a guaranteed-acyclic orientation over every undirected constraint edge.
-        # Higher-priority or higher-degree anchor component precedes lower-priority neighbor.
-        def node_rank(n: str) -> tuple[int, int, str]:
+        # Anchor components with primary (priority=1) coupled-interface directives precede
+        # secondary (priority=2) or undirected neighbors.
+        def node_rank(n: str) -> tuple[int, int, int, str]:
             # Smaller tuple => earlier in DAG
-            return (-prio[n], -self.degree(n), n)
+            return (
+                coupled_prio.get(n, 999),
+                overall_prio.get(n, 999),
+                -self.degree(n),
+                n,
+            )
 
         dag_out: dict[str, set[str]] = {n: set() for n in self.nodes}
         indeg: dict[str, int] = {n: 0 for n in self.nodes}
 
         for u, v in sorted(self.edges):
-            # Check explicit container direction for envelope_fit if priorities tie
-            c_list = self.adj[u][v]
             src, dst = (u, v) if node_rank(u) < node_rank(v) else (v, u)
-            if prio[u] == prio[v]:
-                for c in c_list:
-                    if c.kind == "envelope_fit":
-                        # container (component_b) before child (component_a) unless cycle risk:
-                        # respect total order on (container_flag, rank)
-                        pass
             if dst not in dag_out[src]:
                 dag_out[src].add(dst)
                 indeg[dst] += 1

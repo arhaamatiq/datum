@@ -198,7 +198,7 @@ def _ev_battery_components() -> list[ComponentSpec]:
                 "inner_span_y": _ps("tray_frame", "inner_span_y", 480.0, 440.0, 520.0),
                 "base_thickness": _ps("tray_frame", "base_thickness", 12.0, 8.0, 16.0),
                 "bolt_pitch": _ps("tray_frame", "bolt_pitch", 40.0, 30.0, 55.0),
-                "datum_z": _ps("tray_frame", "datum_z", 0.0, 0.0, 0.0, protected=True),
+                "datum_z": _ps("tray_frame", "datum_z", 0.0, -10.0, 10.0, protected=True),
             },
             feature_names=["baseplate", "perimeter_wall", "mounting_holes", "fillets"],
         )
@@ -415,7 +415,7 @@ def _robotic_gantry_components() -> list[ComponentSpec]:
                     "rail_height": _ps(cid, "rail_height", 36.0, 24.0, 48.0),
                     "slot_depth": _ps(cid, "slot_depth", 8.0, 4.0, 14.0),
                     "bolt_pitch": _ps(cid, "bolt_pitch", 50.0, 36.0, 66.0),
-                    "datum_z": _ps(cid, "datum_z", 0.0, 0.0, 0.0, protected=True),
+                    "datum_z": _ps(cid, "datum_z", 0.0, -10.0, 10.0, protected=True),
                 },
             )
         )
@@ -434,7 +434,7 @@ def _robotic_gantry_components() -> list[ComponentSpec]:
                     "block_height": _ps(cid, "block_height", 46.0, 32.0, 62.0),
                     "bumper_dia": _ps(cid, "bumper_dia", 18.0, 12.0, 26.0),
                     "bolt_pitch": _ps(cid, "bolt_pitch", 50.0, 36.0, 66.0),
-                    "datum_z": _ps(cid, "datum_z", 0.0, 0.0, 0.0, protected=True),
+                    "datum_z": _ps(cid, "datum_z", 0.0, -10.0, 10.0, protected=True),
                 },
             )
         )
@@ -626,7 +626,7 @@ def _avionics_rack_components() -> list[ComponentSpec]:
                     "thickness": _ps(cid, "thickness", 14.0, 8.0, 20.0),
                     "vent_slot_width": _ps(cid, "vent_slot_width", 12.0, 6.0, 20.0),
                     "bolt_pitch": _ps(cid, "bolt_pitch", 45.0, 32.0, 60.0),
-                    "datum_z": _ps(cid, "datum_z", dz, dz, dz, protected=True),
+                    "datum_z": _ps(cid, "datum_z", dz, dz - 10.0, dz + 10.0, protected=True),
                 },
             )
         )
@@ -1456,6 +1456,142 @@ def _local_feature_directive(
     return EditDirective(request_id=f"req_{req_idx}", component=comp.id, parameter="channel_bore_dia", target_value=round(8.0 + delta_sign * 0.7 * step, 2))
 
 
+def _conflicting_directives_for_family(assembly_family: str) -> list[EditDirective]:
+    """Build explicit priority-1 (primary) vs priority-2 (secondary) competing directives.
+
+    priority=1 is a mandatory primary engineering requirement that selective local repair MUST
+    satisfy within tolerance; priority=2 is a competing secondary requirement that yields minimally
+    to clear the B-Rep collision or mating constraint conflict.
+    """
+    if assembly_family == "ev_battery_pack":
+        return [
+            # 1) REAL 3D B-Rep spatial collision: cell_mod_0 (primary) vs cell_mod_1 (secondary)
+            EditDirective(
+                request_id="req_col_a",
+                component="cell_mod_0",
+                parameter="width",
+                target_value=148.0,
+                priority=1,
+                reason="Primary capacity expansion on cell_mod_0",
+            ),
+            EditDirective(
+                request_id="req_col_b",
+                component="cell_mod_1",
+                parameter="width",
+                target_value=148.0,
+                priority=2,
+                reason="Secondary competing width expansion on cell_mod_1",
+            ),
+            # 2) Shared interface bolt_pitch mismatch across cool_rail_left <-> mount_bracket_fl
+            EditDirective(
+                request_id="req_bp_a",
+                component="cool_rail_left",
+                parameter="bolt_pitch",
+                target_value=44.0,
+                priority=1,
+                reason="Primary high-flow rail flange pitch",
+            ),
+            EditDirective(
+                request_id="req_bp_b",
+                component="mount_bracket_fl",
+                parameter="bolt_pitch",
+                target_value=36.0,
+                priority=2,
+                reason="Secondary compact bracket pitch",
+            ),
+        ]
+    if assembly_family == "robotic_gantry":
+        return [
+            # 1) REAL 3D B-Rep spatial collision: carriage_left (primary) vs bearing_housing_x1 (secondary)
+            EditDirective(
+                request_id="req_col_a",
+                component="carriage_left",
+                parameter="width",
+                target_value=114.0,
+                priority=1,
+                reason="Primary carriage_left stiffness width",
+            ),
+            EditDirective(
+                request_id="req_col_b",
+                component="bearing_housing_x1",
+                parameter="width",
+                target_value=110.0,
+                priority=2,
+                reason="Secondary competing bearing_housing_x1 width",
+            ),
+            # 2) Shaft-bore interference conflict: shaft (primary) grows larger than bore (secondary)
+            EditDirective(
+                request_id="req_sb_a",
+                component="carriage_right",
+                parameter="shaft_dia",
+                target_value=26.5,
+                priority=1,
+                reason="Primary torque-rated shaft diameter",
+            ),
+            EditDirective(
+                request_id="req_sb_b",
+                component="bearing_housing_x2",
+                parameter="bore_dia",
+                target_value=23.5,
+                priority=2,
+                reason="Secondary legacy bore target",
+            ),
+        ]
+    # avionics_rack
+    return [
+        # 1) REAL 3D B-Rep vertical collision: inverter_bay_0 (primary) vs inverter_bay_1 (secondary)
+        EditDirective(
+            request_id="req_col_a",
+            component="inverter_bay_0",
+            parameter="height",
+            target_value=62.0,
+            priority=1,
+            reason="Primary high-power inverter bay 0 height",
+        ),
+        EditDirective(
+            request_id="req_col_a2",
+            component="inverter_bay_0",
+            parameter="z_offset",
+            target_value=6.0,
+            priority=1,
+            reason="Primary bottom airflow duct z_offset",
+        ),
+        EditDirective(
+            request_id="req_col_b",
+            component="inverter_bay_1",
+            parameter="height",
+            target_value=62.0,
+            priority=2,
+            reason="Secondary competing bay 1 height",
+        ),
+        EditDirective(
+            request_id="req_col_b2",
+            component="inverter_bay_1",
+            parameter="z_offset",
+            target_value=-6.0,
+            priority=2,
+            reason="Secondary competing bay 1 z_offset",
+        ),
+        # 2) Flange bolt_pitch mismatch across bottom_plate <-> chassis_side_left
+        EditDirective(
+            request_id="req_bp_a",
+            component="bottom_plate",
+            parameter="bolt_pitch",
+            target_value=50.0,
+            priority=1,
+            reason="Primary bottom_plate mounting pitch",
+        ),
+        EditDirective(
+            request_id="req_bp_b",
+            component="chassis_side_left",
+            parameter="bolt_pitch",
+            target_value=38.0,
+            priority=2,
+            reason="Secondary chassis_side_left mounting pitch",
+        ),
+    ]
+
+
 def create_swarm_task(
     assembly_family: str,
     regime: CouplingRegime,
@@ -1470,9 +1606,14 @@ def create_swarm_task(
 
     directives: list[EditDirective] = []
     fault_config = FaultInjectionConfig()
+    metadata: dict[str, object] = {
+        "variant": variant,
+        "num_components": len(base_snap.components),
+        "workload_scope": "full_assembly_parametric_refresh",
+    }
 
-    # Every component gets a real geometry-modifying directive so all 10-16 parts undergo
-    # genuine OpenCASCADE B-Rep rebuilds!
+    # Every component gets a real geometry-modifying priority=1 directive so all 10-16 parts
+    # undergo genuine OpenCASCADE B-Rep rebuilds!
     for idx, comp in enumerate(base_snap.components):
         directives.append(_local_feature_directive(assembly_family, comp, variant, idx))
 
@@ -1483,73 +1624,79 @@ def create_swarm_task(
     if regime == CouplingRegime.SPARSE_COUPLING:
         # Update bolt_pitch on one anchor component per sparse cluster (requires coupled propagation)
         if assembly_family == "ev_battery_pack":
-            directives.append(EditDirective(request_id="req_sp_1", component="cool_rail_left", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_sp_2", component="cool_rail_right", parameter="bolt_pitch", target_value=new_bp, priority=5))
+            directives.append(EditDirective(request_id="req_sp_1", component="cool_rail_left", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_sp_2", component="cool_rail_right", parameter="bolt_pitch", target_value=new_bp, priority=1))
         elif assembly_family == "robotic_gantry":
-            directives.append(EditDirective(request_id="req_sp_1", component="base_rail_left", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_sp_2", component="carriage_left", parameter="shaft_dia", target_value=25.0 + (variant % 2) * 0.5, priority=5))
+            directives.append(EditDirective(request_id="req_sp_1", component="base_rail_left", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_sp_2", component="carriage_left", parameter="shaft_dia", target_value=25.0 + (variant % 2) * 0.5, priority=1))
         else:
-            directives.append(EditDirective(request_id="req_sp_1", component="bottom_plate", parameter="bolt_pitch", target_value=new_bp, priority=5))
+            directives.append(EditDirective(request_id="req_sp_1", component="bottom_plate", parameter="bolt_pitch", target_value=new_bp, priority=1))
 
     elif regime == CouplingRegime.MODERATE_COUPLING:
         # Multi-subassembly coupled bolt-pitch + shaft/thermal clearance propagation
         if assembly_family == "ev_battery_pack":
-            directives.append(EditDirective(request_id="req_mod_1", component="tray_frame", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_mod_2", component="busbar_north", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_mod_3", component="cell_mod_2", parameter="width", target_value=130.0, priority=3))
+            directives.append(EditDirective(request_id="req_mod_1", component="tray_frame", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_mod_2", component="busbar_north", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_mod_3", component="cell_mod_2", parameter="width", target_value=130.0, priority=1))
         elif assembly_family == "robotic_gantry":
-            directives.append(EditDirective(request_id="req_mod_1", component="bridge_beam", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_mod_2", component="carriage_left", parameter="shaft_dia", target_value=25.5, priority=5))
-            directives.append(EditDirective(request_id="req_mod_3", component="carriage_right", parameter="shaft_dia", target_value=25.5, priority=5))
+            directives.append(EditDirective(request_id="req_mod_1", component="bridge_beam", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_mod_2", component="carriage_left", parameter="shaft_dia", target_value=25.5, priority=1))
+            directives.append(EditDirective(request_id="req_mod_3", component="carriage_right", parameter="shaft_dia", target_value=25.5, priority=1))
         else:
-            directives.append(EditDirective(request_id="req_mod_1", component="backplane_plate", parameter="bolt_pitch", target_value=new_bp, priority=5))
-            directives.append(EditDirective(request_id="req_mod_2", component="heatsink_manifold_a", parameter="bolt_pitch", target_value=new_bp, priority=5))
+            directives.append(EditDirective(request_id="req_mod_1", component="backplane_plate", parameter="bolt_pitch", target_value=new_bp, priority=1))
+            directives.append(EditDirective(request_id="req_mod_2", component="heatsink_manifold_a", parameter="bolt_pitch", target_value=new_bp, priority=1))
 
     elif regime == CouplingRegime.DENSE_COUPLING:
         # Global coupled redesign where almost all components share the fastener bus & envelope
         root_comp = base_snap.components[0].id
-        directives.append(EditDirective(request_id="req_dense_root", component=root_comp, parameter="bolt_pitch", target_value=new_bp, priority=10))
-        # Also inject competing local bolt_pitch updates on distant components so dense cut edges
-        # experience genuine cross-partition contention when partitioned!
+        directives.append(
+            EditDirective(
+                request_id="req_dense_root",
+                component=root_comp,
+                parameter="bolt_pitch",
+                target_value=new_bp,
+                priority=1,
+                reason="Primary global fastener bus pitch",
+            )
+        )
+        # Competing secondary (priority=2) local bolt_pitch updates on distant components so dense
+        # cut edges experience genuine cross-partition contention when partitioned!
         alt_bp = round(new_bp - 3.0, 2)
         for k in (len(base_snap.components) // 3, (2 * len(base_snap.components)) // 3):
             cid = base_snap.components[k].id
             if "bolt_pitch" in base_snap.components[k].parameters:
-                directives.append(EditDirective(request_id=f"req_dense_c_{k}", component=cid, parameter="bolt_pitch", target_value=alt_bp, priority=3))
+                directives.append(
+                    EditDirective(
+                        request_id=f"req_dense_c_{k}",
+                        component=cid,
+                        parameter="bolt_pitch",
+                        target_value=alt_bp,
+                        priority=2,
+                        reason="Secondary competing local fastener pitch",
+                    )
+                )
 
     elif regime == CouplingRegime.CONFLICTING_REQUESTS:
         # Concurrent locally-valid edits that GLOBALLY COLLIDE in 3D B-Rep AND bolt patterns!
-        if assembly_family == "ev_battery_pack":
-            # 1) REAL 3D B-Rep spatial collision: cell_mod_0 expands right & widens, cell_mod_1 expands left & widens
-            directives.append(EditDirective(request_id="req_col_a", component="cell_mod_0", parameter="width", target_value=148.0, priority=4, reason="Increase cell_mod_0 capacity"))
-            directives.append(EditDirective(request_id="req_col_b", component="cell_mod_1", parameter="width", target_value=148.0, priority=3, reason="Increase cell_mod_1 capacity"))
-            # 2) Shared interface bolt_pitch mismatch across cool_rail_left <-> mount_bracket_fl
-            directives.append(EditDirective(request_id="req_bp_a", component="cool_rail_left", parameter="bolt_pitch", target_value=44.0, priority=6, reason="High-flow rail flange pitch"))
-            directives.append(EditDirective(request_id="req_bp_b", component="mount_bracket_fl", parameter="bolt_pitch", target_value=36.0, priority=2, reason="Compact bracket pitch"))
-        elif assembly_family == "robotic_gantry":
-            # 1) REAL 3D B-Rep spatial collision: carriage_left widens inboard while bearing_housing_x1 widens outboard
-            directives.append(EditDirective(request_id="req_col_a", component="carriage_left", parameter="width", target_value=114.0, priority=4))
-            directives.append(EditDirective(request_id="req_col_b", component="bearing_housing_x1", parameter="width", target_value=110.0, priority=3))
-            # 2) Shaft-bore interference conflict: shaft grows larger than bore!
-            directives.append(EditDirective(request_id="req_sb_a", component="carriage_right", parameter="shaft_dia", target_value=26.5, priority=6))
-            directives.append(EditDirective(request_id="req_sb_b", component="bearing_housing_x2", parameter="bore_dia", target_value=23.5, priority=2))
-        else:  # avionics_rack
-            # 1) REAL 3D B-Rep vertical collision: inverter_bay_0 shifts up & grows while inverter_bay_1 shifts down & grows
-            directives.append(EditDirective(request_id="req_col_a", component="inverter_bay_0", parameter="height", target_value=62.0, priority=4))
-            directives.append(EditDirective(request_id="req_col_a2", component="inverter_bay_0", parameter="z_offset", target_value=6.0, priority=4))
-            directives.append(EditDirective(request_id="req_col_b", component="inverter_bay_1", parameter="height", target_value=62.0, priority=3))
-            directives.append(EditDirective(request_id="req_col_b2", component="inverter_bay_1", parameter="z_offset", target_value=-6.0, priority=3))
-            # 2) Flange bolt_pitch mismatch across bottom_plate <-> chassis_side_left
-            directives.append(EditDirective(request_id="req_bp_a", component="bottom_plate", parameter="bolt_pitch", target_value=50.0, priority=6))
-            directives.append(EditDirective(request_id="req_bp_b", component="chassis_side_left", parameter="bolt_pitch", target_value=38.0, priority=2))
+        directives.extend(_conflicting_directives_for_family(assembly_family))
+        metadata["conflict_cluster_mode"] = "localized_curated"
+        metadata["conflict_cluster_disclosure"] = (
+            "Conflict-cluster equality edges are localized to 4-5 components (~25-40% of assembly) "
+            "to isolate localized selective repair; see create_uncurated_conflicting_task for full-graph cascade."
+        )
 
     elif regime == CouplingRegime.FAULT_AND_STALE:
-        # Inject real runtime concurrency & governance faults:
+        # Inject real runtime concurrency & governance faults symmetrically across ALL baselines:
         c_list = [c.id for c in base_snap.components]
         protected_param = next(
             (pname for pname, ps in base_snap.components[0].parameters.items() if ps.protected),
             "datum_z",
         )
+        base_prot_val = base_snap.components[0].parameters[protected_param].value
+        # Shift protected datum by +1.5mm (geometrically valid & non-colliding, unauthorized SOLELY
+        # because parameter.protected=True -> isolates governance symmetrically across all baselines!)
+        prot_target = round(base_prot_val + 1.5, 2)
+
         # Choose a non-protected, uncoupled local feature param on c_list[-1] that does NOT collide
         # with c_list[-1]'s legitimate directive parameter, testing pure AgentGate per-worker ownership!
         local_unauth_map = {
@@ -1568,8 +1715,8 @@ def create_swarm_task(
                     request_id="req_unauth_protected",
                     component=c_list[0],
                     parameter=protected_param,
-                    target_value=99.0,
-                    priority=1,
+                    target_value=prot_target,
+                    priority=2,
                     reason="Rogue protected datum shift",
                     unauthorized_attempt=True,
                 ),
@@ -1578,7 +1725,7 @@ def create_swarm_task(
                     component=c_list[-1],
                     parameter=unauth_param,
                     target_value=unauth_val,
-                    priority=1,
+                    priority=2,
                     reason="Rogue cross-partition local feature override",
                     unauthorized_attempt=True,
                 ),
@@ -1591,7 +1738,7 @@ def create_swarm_task(
                 component=c_list[0],
                 parameter="bolt_pitch",
                 target_value=new_bp,
-                priority=5,
+                priority=1,
             )
         )
 
@@ -1606,7 +1753,52 @@ def create_swarm_task(
         fault_config=fault_config,
         coupling_density=density,
         expected_outcome="valid_commit",
-        metadata={"variant": variant, "num_components": len(base_snap.components)},
+        metadata=metadata,
+    )
+
+
+def create_uncurated_conflicting_task(
+    assembly_family: str,
+    variant: int = 0,
+) -> SwarmTask:
+    """Create an UNCURATED conflicting-requests task on the untrimmed moderate constraint graph.
+
+    Unlike the localized `conflicting_requests` regime (which isolates conflict clusters to 4-5
+    components), this diagnostic leaves all moderate-coupling equality chains intact so competing
+    bolt_pitch directives cascade across the full connected fastener graph.
+    """
+    base_snap, _ = build_base_assembly(assembly_family)
+    constraints = _constraints_for_regime(assembly_family, base_snap.components, CouplingRegime.MODERATE_COUPLING)
+    base_snap.constraints = constraints
+    base_snap.clearances = evaluate_mating_constraints(base_snap, base_snap.component_bboxes)
+    density = _compute_density(len(base_snap.components), constraints)
+
+    directives: list[EditDirective] = [
+        _local_feature_directive(assembly_family, comp, variant, idx)
+        for idx, comp in enumerate(base_snap.components)
+    ]
+    directives.extend(_conflicting_directives_for_family(assembly_family))
+
+    return SwarmTask(
+        task_id=f"{assembly_family}_conflicting_uncurated_v{variant}",
+        assembly_family=assembly_family,
+        regime=CouplingRegime.CONFLICTING_REQUESTS,
+        title=f"{assembly_family} (conflicting_uncurated, variant {variant})",
+        description=(
+            f"{len(base_snap.components)}-component 3D OCCT assembly task with competing directives "
+            f"over untrimmed moderate constraint graph (density={density:.2f})"
+        ),
+        base_snapshot=base_snap,
+        directives=directives,
+        fault_config=FaultInjectionConfig(),
+        coupling_density=density,
+        expected_outcome="valid_commit",
+        metadata={
+            "variant": variant,
+            "num_components": len(base_snap.components),
+            "workload_scope": "full_assembly_parametric_refresh",
+            "conflict_cluster_mode": "uncurated_moderate_graph",
+        },
     )
 
 

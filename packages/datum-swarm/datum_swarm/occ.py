@@ -246,7 +246,7 @@ class OCCTransactionManager:
                 new_val = pspec.value
                 if abs(new_val - old_val) > 1e-6:
                     changed_params[qn] = (old_val, new_val)
-                    if pspec.protected:
+                    if self.governed and pspec.protected:
                         protected_violations.append(qn)
                         conflicts.append(
                             ConflictReport(
@@ -775,3 +775,217 @@ class OCCTransactionManager:
         for p in unique_proposals:
             self.committed_receipts[p.idempotency_key] = receipt
         return receipt, self.snapshot.model_copy(deep=True), cand_breps, bboxes, accepted_edits
+
+    def commit_wave_batch(
+        self,
+        proposals: list[WorkerProposal],
+        *,
+        visited_components: set[str],
+        wave_idempotency_key: str | None = None,
+    ) -> CommitReceipt:
+        """Principled public DAG wave-barrier commit for deterministic wave schedulers.
+
+        Runs FULL OCC checks (idempotency, fencing tokens, stale version, AgentGate governance
+        when enabled, write-write conflicts) AND full independent B-Rep / bounds / topology /
+        interference / mating-constraint validation.
+
+        Wave-commit rule: ONLY mating-constraint mismatches touching downstream components NOT YET
+        in `visited_components` are deferred to subsequent waves. Any B-Rep interference, bounds,
+        topology, geometry-mismatch, governance, write-write, stale-version, or already-visited
+        mating-constraint conflict triggers an atomic rollback (zero partial state mutation).
+        On the final wave (`visited_components == all components`), zero constraints can be deferred.
+        """
+        wave_key = wave_idempotency_key or f"wave_{uuid.uuid4().hex[:10]}"
+        if wave_key in self.committed_receipts:
+            self.duplicates_deduplicated += 1
+            cached = self.committed_receipts[wave_key].model_copy(deep=True)
+            cached.idempotent_replay = True
+            return cached
+
+        pspecs = self._param_spec_map(self.snapshot)
+        hard_conflicts: list[ConflictReport] = []
+        deferred_conflicts: list[ConflictReport] = []
+        all_auth_records: list[AuthorizationRecord] = []
+        accepted_edits: list[ParameterEditOp] = []
+        cand_breps: dict[str, bytes] = dict(self.component_breps)
+        reported_bboxes: dict[str, BoundingBox] = {}
+        reported_valid: dict[str, bool] = {}
+
+        seen_keys: set[str] = set()
+        unique_proposals: list[WorkerProposal] = []
+        for p in proposals:
+            if p.idempotency_key in seen_keys or p.idempotency_key in self.committed_receipts:
+                self.duplicates_deduplicated += 1
+                continue
+            seen_keys.add(p.idempotency_key)
+            unique_proposals.append(p)
+
+        param_writers: dict[str, list[str]] = {}
+        unauthorized_blocked = 0
+
+        for p in unique_proposals:
+            expected_tok = self.fencing_tokens.get(p.worker_id, 1)
+            if p.fencing_token < expected_tok:
+                self.stale_rejections += 1
+                hard_conflicts.append(
+                    ConflictReport(
+                        conflict_kind=ConflictKind.FENCING_TOKEN_STALE,
+                        conflicting_components=sorted({e.component for e in p.proposed_edits}),
+                        conflicting_params=list(p.write_set),
+                        details=f"Rejected stale fencing token {p.fencing_token} < {expected_tok} from {p.worker_id}",
+                    )
+                )
+                continue
+
+            if p.base_version < self.current_version:
+                written_since = self._written_since(p.base_version)
+                rw_overlap = sorted(set(p.read_set) & written_since)
+                ww_overlap = sorted(set(p.write_set) & written_since)
+                my_comps = {e.component for e in p.proposed_edits}
+                written_comps = {qp.split(".", 1)[0] for qp in written_since if "." in qp}
+                coupled = self._coupled_components_of(my_comps) & written_comps
+                if rw_overlap or ww_overlap or coupled:
+                    self.stale_rejections += 1
+                    hard_conflicts.append(
+                        ConflictReport(
+                            conflict_kind=ConflictKind.STALE_REVISION,
+                            conflicting_components=sorted(my_comps | coupled),
+                            conflicting_params=sorted(set(rw_overlap) | set(ww_overlap)),
+                            details=f"Wave worker {p.worker_id} staged against stale v{p.base_version} (current v{self.current_version})",
+                        )
+                    )
+                    continue
+
+            allowed_edits, auth_conflicts, auth_records = self._check_proposal_governance(p, pspecs)
+            all_auth_records.extend(auth_records)
+            if auth_conflicts:
+                unauthorized_blocked += len(auth_conflicts)
+                hard_conflicts.extend(auth_conflicts)
+
+            for ed in allowed_edits:
+                param_writers.setdefault(ed.qualified_name, []).append(p.worker_id)
+                accepted_edits.append(ed)
+
+            authorized_comps = {e.component for e in allowed_edits}
+            for cid, brep_data in p.component_breps.items():
+                if not self.governed or cid in authorized_comps:
+                    cand_breps[cid] = brep_data
+            for cid, bb in p.reported_bboxes.items():
+                if not self.governed or cid in authorized_comps:
+                    reported_bboxes[cid] = bb
+            for cid, val in p.reported_valid.items():
+                if not self.governed or cid in authorized_comps:
+                    reported_valid[cid] = val
+
+        for qparam, writers in param_writers.items():
+            if len(set(writers)) > 1:
+                comp = qparam.split(".", 1)[0]
+                hard_conflicts.append(
+                    ConflictReport(
+                        conflict_kind=ConflictKind.WRITE_WRITE,
+                        conflicting_components=[comp],
+                        conflicting_params=[qparam],
+                        details=f"Concurrent wave write-write conflict on {qparam} by {sorted(set(writers))}",
+                    )
+                )
+
+        candidate_snap, modified_comps = self._apply_edits_to_snapshot(self.snapshot, accepted_edits)
+        report, geom_conflicts, solids, bboxes = self._validate_candidate_geometry(
+            candidate_snap,
+            modified_comps,
+            cand_breps,
+            reported_bboxes,
+            reported_valid,
+        )
+
+        # Separate hard conflicts from downstream-wave deferred mating constraints
+        for cf in geom_conflicts:
+            if (
+                cf.conflict_kind == ConflictKind.MATING_CONSTRAINT
+                and cf.conflicting_components
+                and not all(cc in visited_components for cc in cf.conflicting_components)
+            ):
+                deferred_conflicts.append(cf)
+            else:
+                hard_conflicts.append(cf)
+
+        if hard_conflicts:
+            return CommitReceipt(
+                committed=False,
+                tx_id=wave_key,
+                idempotency_key=wave_key,
+                base_version=self.current_version,
+                new_version=self.current_version,
+                applied_edits=[],
+                conflicts=hard_conflicts,
+                validation_report=report,
+                authorization_records=all_auth_records,
+                unauthorized_blocked_count=unauthorized_blocked,
+            )
+
+        written_params = {e.qualified_name for e in accepted_edits}
+        new_ver = self._commit_state(
+            candidate_snap, modified_comps, solids, bboxes, cand_breps, written_params, report
+        )
+        receipt = CommitReceipt(
+            committed=True,
+            tx_id=wave_key,
+            idempotency_key=wave_key,
+            base_version=new_ver - 1,
+            new_version=new_ver,
+            applied_edits=accepted_edits,
+            conflicts=deferred_conflicts,
+            validation_report=report,
+            authorization_records=all_auth_records,
+            unauthorized_blocked_count=unauthorized_blocked,
+        )
+        self.committed_receipts[wave_key] = receipt
+        for p in unique_proposals:
+            self.committed_receipts[p.idempotency_key] = receipt
+        return receipt
+
+    def validate_and_commit_repaired_state(
+        self,
+        *,
+        candidate_snapshot: AssemblySnapshot,
+        modified_components: set[str],
+        candidate_breps: dict[str, bytes],
+        candidate_bboxes: dict[str, BoundingBox],
+        merged_edits: list[ParameterEditOp],
+        proposal_idempotency_keys: list[str] | None = None,
+    ) -> tuple[bool, ValidationReport, list[ConflictReport]]:
+        """Public OCC validation + atomic commit barrier for Kepler selective local repair."""
+        report, new_conflicts, solids, validated_bboxes = self._validate_candidate_geometry(
+            candidate_snapshot,
+            modified_components,
+            candidate_breps,
+            candidate_bboxes,
+            {cid: True for cid in modified_components},
+        )
+        if new_conflicts or not report.passed:
+            return False, report, new_conflicts
+
+        written_params = {e.qualified_name for e in merged_edits}
+        new_ver = self._commit_state(
+            candidate_snapshot,
+            modified_components,
+            solids,
+            validated_bboxes,
+            candidate_breps,
+            written_params,
+            report,
+        )
+        repair_key = f"repair_v{new_ver}_{uuid.uuid4().hex[:8]}"
+        receipt = CommitReceipt(
+            committed=True,
+            tx_id=repair_key,
+            idempotency_key=repair_key,
+            base_version=new_ver - 1,
+            new_version=new_ver,
+            applied_edits=merged_edits,
+            validation_report=report,
+        )
+        self.committed_receipts[repair_key] = receipt
+        for ikey in proposal_idempotency_keys or []:
+            self.committed_receipts[ikey] = receipt
+        return True, report, []

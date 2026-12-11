@@ -62,20 +62,26 @@ def _find_axis_dim(comp: ComponentSpec, axis: str) -> str | None:
 
 
 def _directive_priority_map(directives: list[EditDirective]) -> dict[str, tuple[int, float]]:
-    """Map qualified comp.param -> (max_priority, target_value) for legitimate directives."""
+    """Map qualified comp.param -> (min_priority, target_value) for legitimate directives.
+
+    Convention: 1 = primary engineering requirement (highest precedence),
+    2 = secondary competing requirement (lower int wins).
+    """
     out: dict[str, tuple[int, float]] = {}
     for d in directives:
         if d.unauthorized_attempt:
             continue
         qn = d.qualified_name
-        if qn not in out or d.priority > out[qn][0]:
+        if qn not in out or d.priority < out[qn][0]:
             out[qn] = (d.priority, d.target_value)
     return out
 
 
-def _component_priority(comp_id: str, directives: list[EditDirective]) -> int:
-    prios = [d.priority for d in directives if d.component == comp_id and not d.unauthorized_attempt]
-    return max(prios) if prios else 1
+def _param_priority(qname: str | None, prio_map: dict[str, tuple[int, float]]) -> int:
+    """Return priority int for qualified param (1=primary, 2=secondary, 999=undirected)."""
+    if not qname or qname not in prio_map:
+        return 999
+    return prio_map[qname][0]
 
 
 class SelectiveLocalRepairer:
@@ -97,6 +103,7 @@ class SelectiveLocalRepairer:
         accepted_edits: list[ParameterEditOp],
         pool: WorkerPoolManager | None = None,
         num_workers: int = 1,
+        proposal_idempotency_keys: list[str] | None = None,
     ) -> tuple[RepairOutcome, bool, list[ConflictReport]]:
         """Run selective local repair strictly on S subset G and commit atomically via OCC.
 
@@ -242,7 +249,8 @@ class SelectiveLocalRepairer:
                         lo = max(comp_map[u].parameters[suffix].min_value for u in cluster if suffix in comp_map[u].parameters)
                         hi = min(comp_map[u].parameters[suffix].max_value for u in cluster if suffix in comp_map[u].parameters)
 
-                        # Choose target value: protected value if any, else highest-priority directive in cluster
+                        # Choose target value: protected value if any, else highest-precedence
+                        # (lowest priority int, e.g. priority=1) directive in cluster.
                         protected_vals = [
                             comp_map[u].parameters[suffix].value
                             for u in cluster
@@ -251,11 +259,11 @@ class SelectiveLocalRepairer:
                         if protected_vals:
                             target = protected_vals[0]
                         else:
-                            best_prio = -1
+                            best_prio = 999
                             best_val = vals[0]
                             for u in cluster:
                                 qn = f"{u}.{suffix}"
-                                if qn in prio_map and prio_map[qn][0] > best_prio:
+                                if qn in prio_map and prio_map[qn][0] < best_prio:
                                     best_prio = prio_map[qn][0]
                                     best_val = prio_map[qn][1]
                             target = _clamp(best_val, lo, hi)
@@ -283,10 +291,10 @@ class SelectiveLocalRepairer:
                         if c.max_clearance_mm is not None
                         else c.min_clearance_mm + 0.15
                     )
-                    bore_prio = prio_map.get(c.params_involved[0], (1, bore_ps.value))[0]
-                    shaft_prio = prio_map.get(c.params_involved[1], (1, shaft_ps.value))[0]
+                    bore_prio = _param_priority(c.params_involved[0], prio_map)
+                    shaft_prio = _param_priority(c.params_involved[1], prio_map)
 
-                    if shaft_prio >= bore_prio:
+                    if shaft_prio <= bore_prio:
                         desired_bore = shaft_ps.value + nominal_clr
                         if bore_ps.min_value <= desired_bore <= bore_ps.max_value:
                             if apply_repair_value(bore_comp, bore_param, desired_bore, f"Selective repair: restore clearance on {c.id}"):
@@ -329,17 +337,22 @@ class SelectiveLocalRepairer:
                 if needed <= 0.0:
                     continue
 
-                # Step 4a: first pull back any offset moving parts toward each other on this axis
+                # Step 4a: pull back ONLY lower-priority (non-priority-1) colliding offset on this axis;
+                # NEVER undo a primary (priority=1) offset directive!
                 off_name = _AXIS_OFFSET_CANDIDATES.get(axis)
                 if off_name:
                     for cid_curr, comp_curr in ((ca, comp_a), (cb, comp_b)):
-                        if off_name in comp_curr.parameters and not comp_curr.parameters[off_name].protected:
+                        if (
+                            off_name in comp_curr.parameters
+                            and not comp_curr.parameters[off_name].protected
+                            and _param_priority(f"{cid_curr}.{off_name}", prio_map) > 1
+                        ):
                             cur_off = comp_curr.parameters[off_name].value
                             if abs(cur_off) > 1e-4 and apply_repair_value(
-                                cid_curr, off_name, 0.0, f"Selective repair: reset colliding {off_name}"
+                                cid_curr, off_name, 0.0, f"Selective repair: reset lower-priority colliding {off_name}"
                             ):
                                 dirty_in_s.add(cid_curr)
-                    # Recompute gap after offset reset
+                    # Recompute gap after non-primary offset reset
                     pa_vals = {k: ps.value for k, ps in comp_a.parameters.items()}
                     pb_vals = {k: ps.value for k, ps in comp_b.parameters.items()}
                     ba = expected_component_bbox(cand.family, ca, pa_vals)
@@ -349,30 +362,72 @@ class SelectiveLocalRepairer:
                     if needed <= 0.0:
                         continue
 
-                # Step 4b: trim axis dimension(s) symmetrically or prioritizing higher-priority part
+                # Step 4b: NEVER trim away a priority-1 (primary) target dimension!
+                # Satisfy priority-1 within tolerance while minimally adjusting ONLY the
+                # lower-priority/coupled clearance dimension to resolve B-Rep collision.
                 # Note: shrinking a centered box dimension w by Δ reduces each side by Δ/2,
-                # so total dimension reduction across (a, b) must equal 2 * needed!
+                # so shrinking ONE side to create `needed` clearance requires Δ = 2 * needed.
                 total_dim_cut = 2.0 * needed
                 dim_a = _find_axis_dim(comp_a, axis)
                 dim_b = _find_axis_dim(comp_b, axis)
-                prio_a = _component_priority(ca, directives)
-                prio_b = _component_priority(cb, directives)
+                prio_a = _param_priority(f"{ca}.{dim_a}" if dim_a else None, prio_map)
+                prio_b = _param_priority(f"{cb}.{dim_b}" if dim_b else None, prio_map)
 
                 if dim_a and dim_b:
-                    # Trim lower-priority side up to 65% first, split remainder cleanly across both
-                    if prio_a > prio_b:
-                        cut_b_target = min(total_dim_cut * 0.7, comp_b.parameters[dim_b].value - comp_b.parameters[dim_b].min_value)
-                        cut_a_target = total_dim_cut - cut_b_target
-                    elif prio_b > prio_a:
-                        cut_a_target = min(total_dim_cut * 0.7, comp_a.parameters[dim_a].value - comp_a.parameters[dim_a].min_value)
-                        cut_b_target = total_dim_cut - cut_a_target
+                    if prio_a == 1 and prio_b > 1:
+                        # Strictly protect priority-1 side a; adjust ONLY lower-priority side b!
+                        if apply_repair_value(
+                            cb,
+                            dim_b,
+                            comp_b.parameters[dim_b].value - total_dim_cut,
+                            f"Selective repair: preserve priority-1 {ca}.{dim_a}, clear {axis}-axis collision via {cb}.{dim_b}",
+                        ):
+                            dirty_in_s.add(cb)
+                    elif prio_b == 1 and prio_a > 1:
+                        # Strictly protect priority-1 side b; adjust ONLY lower-priority side a!
+                        if apply_repair_value(
+                            ca,
+                            dim_a,
+                            comp_a.parameters[dim_a].value - total_dim_cut,
+                            f"Selective repair: preserve priority-1 {cb}.{dim_b}, clear {axis}-axis collision via {ca}.{dim_a}",
+                        ):
+                            dirty_in_s.add(ca)
+                    elif prio_a < prio_b:
+                        headroom_b = comp_b.parameters[dim_b].value - comp_b.parameters[dim_b].min_value
+                        cut_b_target = min(total_dim_cut, headroom_b)
+                        cut_a_target = max(0.0, total_dim_cut - cut_b_target)
+                        if cut_b_target > 1e-4 and apply_repair_value(
+                            cb, dim_b, comp_b.parameters[dim_b].value - cut_b_target, f"Selective repair: clear {axis}-axis collision with {ca}"
+                        ):
+                            dirty_in_s.add(cb)
+                        if cut_a_target > 1e-4 and apply_repair_value(
+                            ca, dim_a, comp_a.parameters[dim_a].value - cut_a_target, f"Selective repair: clear {axis}-axis collision with {cb}"
+                        ):
+                            dirty_in_s.add(ca)
+                    elif prio_b < prio_a:
+                        headroom_a = comp_a.parameters[dim_a].value - comp_a.parameters[dim_a].min_value
+                        cut_a_target = min(total_dim_cut, headroom_a)
+                        cut_b_target = max(0.0, total_dim_cut - cut_a_target)
+                        if cut_a_target > 1e-4 and apply_repair_value(
+                            ca, dim_a, comp_a.parameters[dim_a].value - cut_a_target, f"Selective repair: clear {axis}-axis collision with {cb}"
+                        ):
+                            dirty_in_s.add(ca)
+                        if cut_b_target > 1e-4 and apply_repair_value(
+                            cb, dim_b, comp_b.parameters[dim_b].value - cut_b_target, f"Selective repair: clear {axis}-axis collision with {ca}"
+                        ):
+                            dirty_in_s.add(cb)
                     else:
                         cut_a_target = total_dim_cut * 0.5
                         cut_b_target = total_dim_cut * 0.5
-
-                    if apply_repair_value(ca, dim_a, comp_a.parameters[dim_a].value - cut_a_target, f"Selective repair: clear {axis}-axis collision with {cb}"):
+                        if apply_repair_value(ca, dim_a, comp_a.parameters[dim_a].value - cut_a_target, f"Selective repair: clear {axis}-axis collision with {cb}"):
+                            dirty_in_s.add(ca)
+                        if apply_repair_value(cb, dim_b, comp_b.parameters[dim_b].value - cut_b_target, f"Selective repair: clear {axis}-axis collision with {ca}"):
+                            dirty_in_s.add(cb)
+                elif dim_a and prio_a > 1:
+                    if apply_repair_value(ca, dim_a, comp_a.parameters[dim_a].value - total_dim_cut, f"Selective repair: clear {axis}-axis collision with {cb}"):
                         dirty_in_s.add(ca)
-                    if apply_repair_value(cb, dim_b, comp_b.parameters[dim_b].value - cut_b_target, f"Selective repair: clear {axis}-axis collision with {ca}"):
+                elif dim_b and prio_b > 1:
+                    if apply_repair_value(cb, dim_b, comp_b.parameters[dim_b].value - total_dim_cut, f"Selective repair: clear {axis}-axis collision with {ca}"):
                         dirty_in_s.add(cb)
                 elif dim_a:
                     if apply_repair_value(ca, dim_a, comp_a.parameters[dim_a].value - total_dim_cut, f"Selective repair: clear {axis}-axis collision with {cb}"):
@@ -385,7 +440,7 @@ class SelectiveLocalRepairer:
                 ):
                     dirty_in_s.add(cb)
 
-            # 5) Repair envelope_fit violations in S
+            # 5) Repair envelope_fit violations in S (protect priority-1 child dim if container is adjustable)
             for cf in current_conflicts:
                 if cf.conflict_kind != ConflictKind.MATING_CONSTRAINT:
                     continue
@@ -394,9 +449,25 @@ class SelectiveLocalRepairer:
                     if c is None or c.kind != "envelope_fit":
                         continue
                     child_id = c.component_a
+                    container_id = c.component_b
                     if child_id in s_set:
                         child = comp_map[child_id]
                         dim_x = _find_axis_dim(child, "x")
+                        if dim_x and _param_priority(f"{child_id}.{dim_x}", prio_map) == 1 and container_id in s_set:
+                            container = comp_map[container_id]
+                            if (
+                                "inner_span_x" in container.parameters
+                                and not container.parameters["inner_span_x"].protected
+                                and _param_priority(f"{container_id}.inner_span_x", prio_map) > 1
+                                and apply_repair_value(
+                                    container_id,
+                                    "inner_span_x",
+                                    container.parameters["inner_span_x"].value + 12.0,
+                                    f"Selective repair: expand container for priority-1 envelope fit {c.id}",
+                                )
+                            ):
+                                dirty_in_s.add(container_id)
+                                continue
                         if dim_x and apply_repair_value(
                             child_id, dim_x, child.parameters[dim_x].value - 6.0, f"Selective repair: envelope fit {c.id}"
                         ):
@@ -421,31 +492,22 @@ class SelectiveLocalRepairer:
                     bboxes[cid] = solid_bbox(solid)
             total_occt_ms += (time.perf_counter() - t_occt) * 1000.0
 
-            # 7) Re-validate merged candidate through OCC validator
+            # 7) Re-validate and atomically commit merged candidate through public OCC barrier
             # Combine original accepted edits with repair overrides
             merged_edits_by_param: dict[str, ParameterEditOp] = {e.qualified_name: e for e in accepted_edits}
             merged_edits_by_param.update(repair_edits_map)
             all_modified_comps = {e.component for e in merged_edits_by_param.values()} | dirty_in_s
 
-            report, new_conflicts, solids, validated_bboxes = occ_manager._validate_candidate_geometry(
-                cand,
-                all_modified_comps,
-                breps,
-                bboxes,
-                {cid: True for cid in all_modified_comps},
+            committed_ok, _report, new_conflicts = occ_manager.validate_and_commit_repaired_state(
+                candidate_snapshot=cand,
+                modified_components=all_modified_comps,
+                candidate_breps=breps,
+                candidate_bboxes=bboxes,
+                merged_edits=list(merged_edits_by_param.values()),
+                proposal_idempotency_keys=proposal_idempotency_keys,
             )
 
-            if not new_conflicts and report.passed:
-                written_params = set(merged_edits_by_param.keys())
-                occ_manager._commit_state(
-                    cand,
-                    all_modified_comps,
-                    solids,
-                    validated_bboxes,
-                    breps,
-                    written_params,
-                    report,
-                )
+            if committed_ok:
                 elapsed_ms = (time.perf_counter() - t0) * 1000.0
                 return (
                     RepairOutcome(

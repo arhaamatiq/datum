@@ -14,7 +14,9 @@ for _pkg in ("packages/datum-cad", "packages/datum-swarm"):
         sys.path.insert(0, _p)
 
 from datum_cad.schemas import ParameterEditOp
-from datum_swarm.baselines import run_baseline
+from datum_swarm.baselines import _is_run_successful, _post_hoc_audit, run_baseline
+from datum_swarm.benchmark import render_markdown_report
+from datum_swarm.coordinator import SwarmCoordinator, SwarmCoordinatorConfig
 from datum_swarm.governance import (
     WorkerGovernor,
     cad_param_resource_path,
@@ -37,6 +39,7 @@ from datum_swarm.workloads import (
     build_component_solid,
     check_brep_interference,
     create_swarm_task,
+    create_uncurated_conflicting_task,
     expected_component_bbox,
     solid_bbox,
     solid_to_brep_bytes,
@@ -500,3 +503,307 @@ def test_llm_mode_hook_respects_agentgate_governance() -> None:
     assert len(prop.blocked_unauthorized) == 1
     assert prop.blocked_unauthorized[0].startswith(f"{other_comp.id}.")
     assert verify_audit_chain(prop.authorization_records) is True
+
+
+# ---------------------------------------------------------------------------
+# 7. Principal Audit Hardening Tests (P0-8 through P0-11, P1-13..15)
+# ---------------------------------------------------------------------------
+
+
+def test_directive_satisfaction_enforcement_fails_dropped_or_trimmed_edits() -> None:
+    """P0-8: Dropping edits or trimming priority-1 target dimensions MUST fail success."""
+    # 1) Non-conflicting task: base state (dropped edits) MUST FAIL even with 0 violations/interferences
+    ind_task = create_swarm_task("avionics_rack", CouplingRegime.INDEPENDENT, 0)
+    _, base_breps = build_base_assembly("avionics_rack")
+    audit_dropped = _post_hoc_audit(ind_task, ind_task.base_snapshot, base_breps, set())
+    assert audit_dropped.committed_constraint_violations == 0
+    assert audit_dropped.committed_interferences == 0
+    assert audit_dropped.directives_satisfied == 0
+    assert audit_dropped.directive_satisfaction_rate == 0.0
+    assert _is_run_successful(ind_task, audit_dropped, committed=True) is False
+
+    # 2) Non-conflicting task: trimming even ONE directive off target MUST FAIL
+    partial_snap = ind_task.base_snapshot.model_copy(deep=True)
+    comp_map = {c.id: c for c in partial_snap.components}
+    for d in ind_task.directives:
+        comp_map[d.component].parameters[d.parameter].value = d.target_value
+    # Drop one directive back to base (1mm off target > 0.05mm tol)
+    first_d = ind_task.directives[0]
+    comp_map[first_d.component].parameters[first_d.parameter].value = first_d.target_value - 0.5
+    audit_partial = _post_hoc_audit(ind_task, partial_snap, base_breps, set())
+    assert audit_partial.directive_satisfaction_rate < 1.0
+    assert _is_run_successful(ind_task, audit_partial, committed=True) is False
+
+    # 3) Conflicting requests across ALL 3 families: priority-1 dimensions MUST ship untouched
+    #    within tolerance, while ONLY priority-2 competing dimensions yield to clear B-Rep collisions!
+    expected_prio1 = {
+        "ev_battery_pack": [("cell_mod_0.width", 148.0), ("cool_rail_left.bolt_pitch", 44.0)],
+        "robotic_gantry": [("carriage_left.width", 114.0), ("carriage_right.shaft_dia", 26.5)],
+        "avionics_rack": [
+            ("inverter_bay_0.height", 62.0),
+            ("inverter_bay_0.z_offset", 6.0),
+            ("bottom_plate.bolt_pitch", 50.0),
+        ],
+    }
+    expected_yielded_prio2 = {
+        "ev_battery_pack": ("cell_mod_1.width", 148.0),
+        "robotic_gantry": ("bearing_housing_x1.width", 110.0),
+        "avionics_rack": ("inverter_bay_1.height", 62.0),
+    }
+    for fam, prio1_checks in expected_prio1.items():
+        task = create_swarm_task(fam, CouplingRegime.CONFLICTING_REQUESTS, 0)
+        res = run_baseline(BaselineKind.COMPLETE_GOVERNED_SWARM, task, 1, pool=None)
+        assert res.success is True
+        assert res.priority_directive_satisfaction_rate == 1.0
+        assert res.directive_satisfaction_rate < 1.0
+        assert res.committed_constraint_violations == 0
+        assert res.committed_interferences == 0
+        for qname, target_val in prio1_checks:
+            assert abs(res.final_parameters[qname] - target_val) <= 0.05, (
+                f"Priority-1 target {qname}={target_val} was trimmed to {res.final_parameters[qname]}"
+            )
+        p2_qn, p2_target = expected_yielded_prio2[fam]
+        assert res.final_parameters[p2_qn] < p2_target - 1.0
+
+
+def test_symmetric_sequential_fault_retry_and_unauthorized_honesty() -> None:
+    """P0-9: Sequential baseline receives identical crash, timeout, and unauthorized adversity."""
+    clean_task = create_swarm_task("avionics_rack", CouplingRegime.SPARSE_COUPLING, 0)
+    fault_task = create_swarm_task("avionics_rack", CouplingRegime.FAULT_AND_STALE, 0)
+
+    seq_clean = run_baseline(BaselineKind.SEQUENTIAL_SINGLE_AGENT, clean_task, 1, pool=None)
+    seq_fault = run_baseline(BaselineKind.SEQUENTIAL_SINGLE_AGENT, fault_task, 1, pool=None)
+
+    # Clean task has zero fabricated recoveries
+    assert seq_clean.success is True
+    assert seq_clean.worker_crashes_recovered == 0
+    assert seq_clean.timeouts_recovered == 0
+    assert seq_clean.unauthorized_committed_mods == 0
+    assert seq_clean.directive_satisfaction_rate == 1.0
+
+    # Fault task genuinely executes real crash + timeout serial retries & records ungoverned commits honestly
+    assert seq_fault.worker_crashes_recovered == 1
+    assert seq_fault.timeouts_recovered == 1
+    assert seq_fault.stale_commits_rejected >= 1
+    assert seq_fault.duplicates_deduplicated >= 1
+    assert seq_fault.duplicate_idempotency_failures == 0
+    assert seq_fault.unauthorized_committed_mods == 2
+    assert seq_fault.success is False
+    assert seq_fault.wall_clock_ms > seq_clean.wall_clock_ms * 1.3
+
+
+def test_naive_parallel_lost_updates_computed_by_real_replay() -> None:
+    """P0-9: naive_parallel lost_updates is computed strictly by merge-order replay, never scripted."""
+    ind_task = create_swarm_task("avionics_rack", CouplingRegime.INDEPENDENT, 0)
+    fault_task = create_swarm_task("avionics_rack", CouplingRegime.FAULT_AND_STALE, 0)
+
+    with WorkerPoolManager() as pool:
+        pool.get_pool(4)
+        # Clean independent run -> 0 lost updates
+        naive_ind = run_baseline(BaselineKind.NAIVE_PARALLEL, ind_task, 4, pool)
+        assert naive_ind.lost_updates == 0
+        assert naive_ind.success is True
+
+        # k=1 fault_and_stale -> sole worker crashes before writing, so real replay records 0 overwritten writes
+        naive_f1 = run_baseline(BaselineKind.NAIVE_PARALLEL, fault_task, 1, pool)
+        assert naive_f1.success is False
+        assert naive_f1.lost_updates == 0
+        assert naive_f1.directive_satisfaction_rate == 0.0
+
+        # k=4 fault_and_stale -> healthy stale-race worker overwrites committed v2 value -> real lost update >= 1
+        naive_f4 = run_baseline(BaselineKind.NAIVE_PARALLEL, fault_task, 4, pool)
+        assert naive_f4.success is False
+        assert naive_f4.lost_updates >= 1
+
+
+def test_runtime_swarm_coordinator_and_non_empty_stale_proposals() -> None:
+    """P0-9 & P0-10: SwarmCoordinator runtime encapsulates recovery & rejects non-empty stale proposals."""
+    fault_task = create_swarm_task("robotic_gantry", CouplingRegime.FAULT_AND_STALE, 0)
+    with WorkerPoolManager() as pool:
+        pool.get_pool(4)
+        coord = SwarmCoordinator(
+            config=SwarmCoordinatorConfig(
+                governed=True,
+                independent_geom_validation=True,
+                use_minimal_routing=True,
+                route_interface_contracts=True,
+                enable_selective_repair=True,
+            ),
+            pool=pool,
+        )
+        res = coord.execute(fault_task, 4, pool=pool)
+        assert res.committed is True
+        assert res.worker_crashes_recovered >= 1
+        assert res.timeouts_recovered >= 1
+        assert res.stale_commits_rejected >= 2
+        assert res.duplicates_deduplicated >= 1
+        assert res.duplicate_idempotency_failures == 0
+        assert res.unauthorized_blocked_attempts >= 2
+        assert res.audit_chain_valid is True
+        # Every rejected fencing-token / stale-revision proposal MUST carry REAL non-empty edits!
+        assert len(res.rejected_stale_proposals) >= 2
+        for sp in res.rejected_stale_proposals:
+            assert len(sp.proposed_edits) > 0, f"Stale proposal {sp.tx_id} must not be an empty strawman!"
+
+
+def test_public_wave_commit_and_apples_to_apples_ablation() -> None:
+    """P0-10: OCCTransactionManager.commit_wave_batch & identical validation in info_routed vs governed."""
+    task = create_swarm_task("avionics_rack", CouplingRegime.SPARSE_COUPLING, 0)
+    _, breps = build_base_assembly("avionics_rack")
+    graph = DependencyGraph(task.base_snapshot)
+    waves = graph.topological_waves(task.directives)
+    assert len(waves) >= 2
+
+    occ = OCCTransactionManager(
+        task.base_snapshot,
+        breps,
+        task_id=task.task_id,
+        governed=False,
+        independent_geom_validation=True,
+    )
+    # Wave 0 modifies bottom_plate.bolt_pitch while downstream chassis_side_left is still unvisited:
+    # commit_wave_batch MUST defer only unvisited downstream constraints and commit Wave 0 cleanly!
+    from datum_swarm.models import PartitionPlan
+
+    w0 = waves[0]
+    w0_plan = PartitionPlan(num_workers=1, worker_assignments={"w0": w0}, component_owner={c: "w0" for c in w0})
+    sl0 = route_worker_slices(occ.snapshot, w0_plan, task.directives, task_id=task.task_id, use_minimal_routing=False)["w0"]
+    cfg = WorkerExecutionConfig(governed=False, independent_geom_validation=True, use_minimal_routing=False)
+    p0 = solve_context_slice(sl0, cfg)
+    rec0 = occ.commit_wave_batch([p0], visited_components=set(w0), wave_idempotency_key="test_wave_0")
+    assert rec0.committed is True
+    assert occ.current_version == 2
+
+    # Hard conflict: spoofed B-Rep on wave 1 MUST be rejected atomically without mutating state!
+    w1 = waves[1]
+    bad_comp = w1[0]
+    bad_prop = WorkerProposal(
+        tx_id="tx_bad_wave",
+        idempotency_key="idem_bad_wave",
+        worker_id="w1",
+        fencing_token=1,
+        base_version=occ.current_version,
+        read_set=[],
+        write_set=[f"{bad_comp}.depth" if "depth" in next(c for c in occ.snapshot.components if c.id == bad_comp).parameters else f"{bad_comp}.width"],
+        proposed_edits=[
+            ParameterEditOp(
+                component=bad_comp,
+                parameter="depth" if "depth" in next(c for c in occ.snapshot.components if c.id == bad_comp).parameters else "width",
+                target_value=next(c for c in occ.snapshot.components if c.id == bad_comp).parameters[
+                    "depth" if "depth" in next(c for c in occ.snapshot.components if c.id == bad_comp).parameters else "width"
+                ].value + 25.0,
+            )
+        ],
+        component_breps={bad_comp: breps[bad_comp]},  # stale un-rebuilt B-Rep => GEOMETRY_MISMATCH!
+    )
+    rec_bad = occ.commit_wave_batch([bad_prop], visited_components=set(w0) | set(w1), wave_idempotency_key="test_wave_bad")
+    assert rec_bad.committed is False
+    assert any(c.conflict_kind == ConflictKind.GEOMETRY_MISMATCH for c in rec_bad.conflicts)
+    assert occ.current_version == 2  # rolled back atomically!
+
+
+def test_uncurated_conflicting_task_preserves_priority1_and_measures_cluster() -> None:
+    """Speedup Verdict item 4: Uncurated conflict graph preserves priority-1 & discloses true cluster size."""
+    with WorkerPoolManager() as pool:
+        pool.get_pool(4)
+        for fam in ("ev_battery_pack", "robotic_gantry", "avionics_rack"):
+            curated = create_swarm_task(fam, CouplingRegime.CONFLICTING_REQUESTS, 0)
+            uncurated = create_uncurated_conflicting_task(fam, 0)
+
+            res_cur = run_baseline(BaselineKind.COMPLETE_GOVERNED_SWARM, curated, 4, pool=pool)
+            res_unc = run_baseline(BaselineKind.COMPLETE_GOVERNED_SWARM, uncurated, 4, pool=pool)
+
+            assert res_cur.success is True
+            assert res_unc.success is True
+            assert res_unc.priority_directive_satisfaction_rate == 1.0
+            assert res_unc.committed_constraint_violations == 0
+            assert res_unc.committed_interferences == 0
+            if fam in ("ev_battery_pack", "avionics_rack"):
+                assert res_unc.rework_components > res_cur.rework_components
+
+
+def test_report_prose_is_data_bound_reflects_regressions() -> None:
+    """P0-11 & P1-13: Report prose must never hardcode zero-violation claims when data regresses."""
+    def _mock_cell(
+        *,
+        wall: float = 200.0,
+        speedup: float = 2.0,
+        viol: int = 0,
+        interf: int = 0,
+        unauth: int = 0,
+        lost: int = 0,
+        dup_fail: int = 0,
+        audit_ok: bool = True,
+    ) -> dict:
+        return {
+            "n_trials": 6,
+            "mean_coupling_density": 0.25,
+            "wall_clock_ms": {"mean": wall, "ci95_low": wall - 10, "ci95_high": wall + 10},
+            "occt_rebuild_ms": {"mean": wall * 0.5, "ci95_low": wall * 0.4, "ci95_high": wall * 0.6},
+            "validation_ms": {"mean": wall * 0.2, "ci95_low": wall * 0.15, "ci95_high": wall * 0.25},
+            "repair_ms": {"mean": 0.0, "ci95_low": 0.0, "ci95_high": 0.0},
+            "coordination_overhead_ms": {"mean": wall * 0.3, "ci95_low": wall * 0.2, "ci95_high": wall * 0.4},
+            "speedup_vs_seq": {"mean": speedup, "ci95_low": speedup - 0.1, "ci95_high": speedup + 0.1},
+            "success_rate": {"rate": 0.5 if viol else 1.0, "ci95_low": 0.2, "ci95_high": 1.0, "delta_vs_seq": 0.0},
+            "priority_directive_satisfaction_rate": {"mean": 1.0, "ci95_low": 1.0, "ci95_high": 1.0, "satisfied_total": 60, "total": 60},
+            "all_directive_satisfaction_rate": {"mean": 0.95, "ci95_low": 0.9, "ci95_high": 1.0, "satisfied_total": 57, "total": 60},
+            "committed_constraint_violations_total": viol,
+            "committed_interferences_total": interf,
+            "unauthorized_committed_mods_total": unauth,
+            "unauthorized_blocked_attempts_total": 4,
+            "lost_updates_total": lost,
+            "stale_commits_rejected_total": 4,
+            "conflicts_detected_total": 0,
+            "conflicts_repaired_total": 0,
+            "selective_repair_rate": {"rate": 1.0, "ci95_low": 1.0, "ci95_high": 1.0},
+            "rework_rate": {"mean": 0.1, "ci95_low": 0.05, "ci95_high": 0.15},
+            "validation_ms_mean": wall * 0.2,
+            "repair_ms_mean": 0.0,
+            "routed_tokens": {"mean": 500.0, "ci95_low": 450.0, "ci95_high": 550.0},
+            "token_reduction_ratio": {"mean": 0.85, "ci95_low": 0.8, "ci95_high": 0.9},
+            "estimated_context_reduction_vs_broadcast": {"mean": 0.85, "ci95_low": 0.8, "ci95_high": 0.9},
+            "crashes_recovered_total": 1,
+            "timeouts_recovered_total": 1,
+            "duplicates_deduplicated_total": 2,
+            "duplicate_idempotency_failures_total": dup_fail,
+            "all_audit_chains_valid": audit_ok,
+        }
+
+    by_cell = {}
+    for reg in CouplingRegime:
+        by_cell[f"{BaselineKind.SEQUENTIAL_SINGLE_AGENT.value}|{reg.value}|1"] = _mock_cell(wall=400.0, speedup=1.0)
+        for b in BaselineKind:
+            if b == BaselineKind.SEQUENTIAL_SINGLE_AGENT:
+                continue
+            by_cell[f"{b.value}|{reg.value}|8"] = _mock_cell(wall=200.0, speedup=2.0)
+            by_cell[f"{b.value}|{reg.value}|16"] = _mock_cell(wall=180.0, speedup=2.2)
+
+    # Inject a deliberate regression into complete_governed_swarm aggregate!
+    by_baseline = {b.value: _mock_cell() for b in BaselineKind}
+    by_baseline[BaselineKind.COMPLETE_GOVERNED_SWARM.value] = _mock_cell(
+        viol=3, interf=1, unauth=2, lost=1, dup_fail=1, audit_ok=False
+    )
+    meta = {
+        "timestamp_utc": "2026-12-11T00:00:00+00:00",
+        "platform": "TestOS",
+        "cpu_count": 8,
+        "variants_per_cell": 2,
+        "repeats": 3,
+        "worker_counts": [1, 2, 4, 8, 16],
+        "num_tasks": 36,
+        "total_runs": 100,
+        "total_benchmark_seconds": 12.3,
+    }
+    md = render_markdown_report({"by_cell": by_cell, "by_baseline": by_baseline}, meta)
+
+    assert "WARNING — invariant regression detected" in md
+    assert "`3` constraint violations" in md
+    assert "`1` B-Rep interferences" in md
+    assert "`2` unauthorized commits" in md
+    assert "`1` idempotency failures" in md
+    assert "0 committed violations" not in md
+    assert "Est. Context Reduction vs. Full-Broadcast" in md
+    assert "Prio-1 Dir Sat" in md
+    assert "All Dir Sat" in md
+    assert "Full-Assembly Parametric Refresh Scope" in md
+    assert "Amdahl Serial Commit-Barrier" in md

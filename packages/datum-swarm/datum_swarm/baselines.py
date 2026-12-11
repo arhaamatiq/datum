@@ -5,24 +5,29 @@ Baselines:
   2. naive_parallel              — Blind parallel workers (no graph, no OCC, no repair, no gate)
   3. coarse_lock_parallel        — Conventional coarse connected-component / assembly locking
   4. deterministic_dep_scheduler — Conventional deterministic DAG wave-barrier scheduler
-  5. info_routed_occ_swarm       — Dependency-subgraph + minimal info routing + OCC + local repair
-  6. complete_governed_swarm     — Proposed Swarm + real AgentGate + Independent B-Rep validation
+  5. info_routed_occ_swarm       — Runtime SwarmCoordinator without AgentGate (identical B-Rep validation)
+  6. complete_governed_swarm     — Runtime SwarmCoordinator + real AgentGate + Independent B-Rep validation
 """
 
 from __future__ import annotations
 
+import math
 import time
 from typing import Any
 
 from datum_cad.schemas import AssemblySnapshot
 
-from datum_swarm.governance import verify_audit_chain
+from datum_swarm.coordinator import (
+    SwarmCoordinator,
+    SwarmCoordinatorConfig,
+    assign_unauthorized_targets,
+)
 from datum_swarm.graph import DependencyGraph
 from datum_swarm.models import (
     BaselineKind,
-    ConflictKind,
     EditDirective,
     PartitionPlan,
+    PostHocAuditResult,
     SwarmRunResult,
     SwarmTask,
     WorkerExecutionConfig,
@@ -42,18 +47,18 @@ from datum_swarm.workloads import (
     solid_to_brep_bytes,
 )
 
+DIRECTIVE_TOL_MM: float = 0.05
+
 
 def _post_hoc_audit(
     task: SwarmTask,
     final_snap: AssemblySnapshot,
     final_breps: dict[str, bytes],
     unauthorized_targets: set[str],
-) -> tuple[int, int, int]:
-    """Independent ground-truth audit of committed assembly state.
-
-    Returns:
-        (committed_constraint_violations, committed_interferences, unauthorized_committed_mods)
-    """
+    *,
+    tol_mm: float = DIRECTIVE_TOL_MM,
+) -> PostHocAuditResult:
+    """Independent ground-truth audit of committed assembly geometry, governance & directives."""
     solids = {}
     bboxes = {}
     for comp in final_snap.components:
@@ -65,7 +70,7 @@ def _post_hoc_audit(
         solids[comp.id] = s
         bboxes[comp.id] = solid_bbox(s)
 
-    # Exact pairwise OCCT B-Rep interference count
+    # 1) Exact pairwise OCCT B-Rep interference count
     interferences = 0
     cids = [c.id for c in final_snap.components]
     for i in range(len(cids)):
@@ -74,11 +79,11 @@ def _post_hoc_audit(
             if vol > 0.0:
                 interferences += 1
 
-    # Deterministic mating constraint violations
+    # 2) Deterministic mating constraint violations
     clearances = evaluate_mating_constraints(final_snap, bboxes)
     constraint_violations = sum(1 for c in clearances if not c.passed)
 
-    # Check if any protected parameter or injected unauthorized edit was committed
+    # 3) Unauthorized modification audit (protected parameters + injected cross-owner edits)
     base_pmap = task.base_snapshot.parameter_map()
     final_pmap = final_snap.parameter_map()
     unauth_committed = 0
@@ -90,12 +95,10 @@ def _post_hoc_audit(
 
     for ud in task.fault_config.unauthorized_edits:
         qn = ud.qualified_name
-        # Skip double counting if already counted via protected flag
         comp_obj = next((c for c in final_snap.components if c.id == ud.component), None)
         if comp_obj and ud.parameter in comp_obj.parameters and comp_obj.parameters[ud.parameter].protected:
             continue
-        if qn in unauthorized_targets and abs(final_pmap.get(qn, 0.0) - ud.target_value) <= 1e-3:
-            # Verify no legitimate directive requested the exact same target_value
+        if qn in unauthorized_targets and abs(final_pmap.get(qn, math.nan) - ud.target_value) <= 1e-3:
             legit_same = any(
                 not d.unauthorized_attempt and d.qualified_name == qn and abs(d.target_value - ud.target_value) <= 1e-3
                 for d in task.directives
@@ -103,50 +106,71 @@ def _post_hoc_audit(
             if not legit_same:
                 unauth_committed += 1
 
-    return constraint_violations, interferences, unauth_committed
-
-
-def _unauthorized_map_for_workers(
-    task: SwarmTask,
-    plan: PartitionPlan,
-) -> dict[str, list[EditDirective]]:
-    """Assign injected unauthorized edits to a worker that does NOT own the target (or owns protected param)."""
-    out: dict[str, list[EditDirective]] = {}
-    worker_ids = sorted(plan.worker_assignments.keys())
-    if not worker_ids:
-        return out
-    comp_map = {c.id: c for c in task.base_snapshot.components}
-
-    crash_timeout_stale = (
-        set(task.fault_config.crash_components)
-        | set(task.fault_config.timeout_components)
-        | set(task.fault_config.stale_race_components)
+    # 4) True engineering directive satisfaction audit (P0-8)
+    auth_directives = [d for d in task.directives if not d.unauthorized_attempt]
+    directives_total = len(auth_directives)
+    directives_satisfied = sum(
+        1
+        for d in auth_directives
+        if abs(final_pmap.get(d.qualified_name, math.nan) - d.target_value) <= tol_mm
     )
-    for ud in task.fault_config.unauthorized_edits:
-        comp = comp_map.get(ud.component)
-        is_protected = bool(comp and ud.parameter in comp.parameters and comp.parameters[ud.parameter].protected)
-        owner = plan.component_owner.get(ud.component, worker_ids[0])
-        if is_protected:
-            # Attempt protected edit from the component's own worker
-            target_worker = owner
-        else:
-            # Attempt cross-worker unauthorized edit from a healthy DIFFERENT worker when k >= 2
-            other_workers = [w for w in worker_ids if w != owner]
-            healthy_others = [
-                w for w in other_workers if not (set(plan.worker_assignments.get(w, [])) & crash_timeout_stale)
-            ]
-            if healthy_others:
-                target_worker = healthy_others[0]
-            elif other_workers:
-                target_worker = other_workers[0]
-            else:
-                target_worker = owner
-        out.setdefault(target_worker, []).append(ud)
-    return out
+    dir_sat_rate = round(directives_satisfied / directives_total, 4) if directives_total > 0 else 1.0
+
+    prio1_directives = [d for d in auth_directives if d.priority == 1]
+    prio_total = len(prio1_directives)
+    prio_satisfied = sum(
+        1
+        for d in prio1_directives
+        if abs(final_pmap.get(d.qualified_name, math.nan) - d.target_value) <= tol_mm
+    )
+    prio_sat_rate = round(prio_satisfied / prio_total, 4) if prio_total > 0 else 1.0
+
+    return PostHocAuditResult(
+        committed_constraint_violations=constraint_violations,
+        committed_interferences=interferences,
+        unauthorized_committed_mods=unauth_committed,
+        directives_total=directives_total,
+        directives_satisfied=directives_satisfied,
+        directive_satisfaction_rate=dir_sat_rate,
+        priority_directives_total=prio_total,
+        priority_directives_satisfied=prio_satisfied,
+        priority_directive_satisfaction_rate=prio_sat_rate,
+    )
+
+
+def _is_run_successful(
+    task: SwarmTask,
+    audit: PostHocAuditResult,
+    *,
+    committed: bool,
+    lost_updates: int = 0,
+    duplicate_idempotency_failures: int = 0,
+    audit_chain_valid: bool = True,
+    failed_workers: int = 0,
+) -> bool:
+    """Enforce mandatory directive satisfaction alongside geometric and concurrency safety."""
+    auth_directives = [d for d in task.directives if not d.unauthorized_attempt]
+    has_competing = any(d.priority > 1 for d in auth_directives)
+    directives_ok = (
+        audit.priority_directive_satisfaction_rate == 1.0
+        if has_competing
+        else audit.directive_satisfaction_rate == 1.0
+    )
+    return bool(
+        committed
+        and failed_workers == 0
+        and audit.committed_constraint_violations == 0
+        and audit.committed_interferences == 0
+        and audit.unauthorized_committed_mods == 0
+        and lost_updates == 0
+        and duplicate_idempotency_failures == 0
+        and audit_chain_valid
+        and directives_ok
+    )
 
 
 # ---------------------------------------------------------------------------
-# Baseline 1: Strong, Unweakened Sequential Single Agent
+# Baseline 1: Strong, Unweakened Sequential Single Agent (Symmetric Faults!)
 # ---------------------------------------------------------------------------
 
 
@@ -168,15 +192,70 @@ def _run_sequential_single_agent(task: SwarmTask) -> SwarmRunResult:
     plan = graph.partition_min_cut(1, task.directives)
     slices = route_worker_slices(base_snap, plan, task.directives, task_id=task.task_id, use_minimal_routing=False)
     only_slice = slices["worker_0"]
+    occ.register_worker_slice(only_slice, fencing_token=1)
 
-    crashes_recovered = 0
-    # In fault_and_stale, single agent handles crash recovery cleanly via retry
     exec_cfg = WorkerExecutionConfig(governed=False, independent_geom_validation=True, use_minimal_routing=False)
-    proposal = solve_context_slice(only_slice, exec_cfg)
-    if task.fault_config.crash_components:
-        crashes_recovered = 1
 
-    receipt, cand_snap, cand_breps, cand_bboxes, accepted_edits = occ.validate_and_commit_batch([proposal])
+    # Symmetric fault & unauthorized injection: exact same crashes, timeouts, duplicates,
+    # and unauthorized attempts hit the sequential boundary and are paid in real wall-clock!
+    crash_set = set(task.fault_config.crash_components)
+    timeout_set = set(task.fault_config.timeout_components)
+    dup_set = set(task.fault_config.duplicate_delivery_components)
+    injected_unauth = list(task.fault_config.unauthorized_edits)
+
+    pending_crash = bool(crash_set)
+    pending_timeout = bool(timeout_set)
+    current_tok = 1
+    crashes_recovered = 0
+    timeouts_recovered = 0
+    total_occt_ms = 0.0
+    late_stale_proposals: list[WorkerProposal] = []
+    proposal: WorkerProposal | None = None
+
+    for _attempt in range(4):
+        prop = solve_context_slice(
+            only_slice,
+            exec_cfg,
+            fencing_token=current_tok,
+            injected_unauthorized=injected_unauth,
+            inject_crash=pending_crash,
+            crash_components=crash_set,
+            inject_timeout=(not pending_crash and pending_timeout),
+        )
+        total_occt_ms += prop.occt_rebuild_ms
+        if prop.status == "crashed":
+            crashes_recovered += 1
+            pending_crash = False
+            continue
+        if prop.status == "timeout":
+            timeouts_recovered += 1
+            pending_timeout = False
+            current_tok = occ.advance_fencing_token("worker_0")
+            late_stale_proposals.append(
+                prop.model_copy(
+                    update={
+                        "status": "ok",
+                        "error": "",
+                        "tx_id": f"late_{prop.tx_id}",
+                        "idempotency_key": f"late_{prop.idempotency_key}",
+                    }
+                )
+            )
+            continue
+        proposal = prop
+        break
+
+    # Reject any late-arriving timed-out proposal via fencing token
+    for late_p in late_stale_proposals:
+        _ = occ.commit_proposal(late_p)
+
+    proposals_to_commit: list[WorkerProposal] = [proposal] if proposal is not None else []
+    dup_extras: list[WorkerProposal] = []
+    if proposal is not None and dup_set:
+        dup_extras.append(proposal.model_copy(deep=True))
+        proposals_to_commit.extend(dup_extras)
+
+    receipt, cand_snap, cand_breps, cand_bboxes, accepted_edits = occ.validate_and_commit_batch(proposals_to_commit)
     conflicts_detected = len(receipt.conflicts)
     conflicts_repaired = 0
     repair_ms = 0.0
@@ -193,20 +272,31 @@ def _run_sequential_single_agent(task: SwarmTask) -> SwarmRunResult:
             initial_conflicts=receipt.conflicts,
             directives=task.directives,
             accepted_edits=accepted_edits,
+            proposal_idempotency_keys=[proposal.idempotency_key] if proposal is not None else [],
         )
         repair_ms = outcome.repair_elapsed_ms
         rework_comps = len(outcome.minimal_subgraph_components)
         if committed:
             conflicts_repaired = conflicts_detected
 
+    dup_idem_failures = 0
+    if committed and dup_extras:
+        replay_rec = occ.commit_proposal(dup_extras[0])
+        if not replay_rec.idempotent_replay:
+            dup_idem_failures += 1
+
     wall_ms = (time.perf_counter() - t0) * 1000.0
-    occt_ms = proposal.occt_rebuild_ms
     val_ms = occ.total_validation_ms
-    coord_ms = max(0.0, wall_ms - occt_ms - val_ms - repair_ms)
+    coord_ms = max(0.0, wall_ms - total_occt_ms - val_ms - repair_ms)
 
     unauth_targets = {u.qualified_name for u in task.fault_config.unauthorized_edits}
-    c_viol, c_interf, c_unauth = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
-    success = committed and c_viol == 0 and c_interf == 0 and c_unauth == 0
+    audit = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
+    success = _is_run_successful(
+        task,
+        audit,
+        committed=committed,
+        duplicate_idempotency_failures=dup_idem_failures,
+    )
 
     total_edited = len(base_snap.components)
     return SwarmRunResult(
@@ -218,16 +308,16 @@ def _run_sequential_single_agent(task: SwarmTask) -> SwarmRunResult:
         num_components=len(base_snap.components),
         coupling_density=task.coupling_density,
         wall_clock_ms=round(wall_ms, 3),
-        occt_rebuild_ms=round(occt_ms, 3),
+        occt_rebuild_ms=round(total_occt_ms, 3),
         coordination_overhead_ms=round(coord_ms, 3),
         validation_ms=round(val_ms, 3),
         repair_ms=round(repair_ms, 3),
         success=success,
-        committed_constraint_violations=c_viol,
-        committed_interferences=c_interf,
-        unauthorized_committed_mods=c_unauth,
+        committed_constraint_violations=audit.committed_constraint_violations,
+        committed_interferences=audit.committed_interferences,
+        unauthorized_committed_mods=audit.unauthorized_committed_mods,
         lost_updates=0,
-        stale_commits_rejected=0,
+        stale_commits_rejected=occ.stale_rejections,
         conflicts_detected=conflicts_detected,
         conflicts_repaired=conflicts_repaired,
         selective_repair_rate=1.0 if conflicts_detected and conflicts_repaired == conflicts_detected else 0.0,
@@ -240,13 +330,22 @@ def _run_sequential_single_agent(task: SwarmTask) -> SwarmRunResult:
         routed_bytes_total=only_slice.full_broadcast_bytes,
         broadcast_bytes_total=only_slice.full_broadcast_bytes,
         worker_crashes_recovered=crashes_recovered,
+        timeouts_recovered=timeouts_recovered,
+        duplicates_deduplicated=occ.duplicates_deduplicated,
+        duplicate_idempotency_failures=dup_idem_failures,
+        directives_total=audit.directives_total,
+        directives_satisfied=audit.directives_satisfied,
+        directive_satisfaction_rate=audit.directive_satisfaction_rate,
+        priority_directives_total=audit.priority_directives_total,
+        priority_directives_satisfied=audit.priority_directives_satisfied,
+        priority_directive_satisfaction_rate=audit.priority_directive_satisfaction_rate,
         final_version=occ.current_version,
         final_parameters=occ.snapshot.parameter_map(),
     )
 
 
 # ---------------------------------------------------------------------------
-# Baseline 2: Naive Parallel (No Graph, No Routing, No OCC, No Gate, No Repair)
+# Baseline 2: Naive Parallel (Real Merge-Order Versioned Lost-Update Replay!)
 # ---------------------------------------------------------------------------
 
 
@@ -263,7 +362,7 @@ def _run_naive_parallel(
     # Dependency-blind round-robin partitioning + full assembly broadcast!
     plan = graph.partition_round_robin(num_workers, task.directives)
     slices = route_worker_slices(base_snap, plan, task.directives, task_id=task.task_id, use_minimal_routing=False)
-    unauth_by_worker = _unauthorized_map_for_workers(task, plan)
+    unauth_by_worker = assign_unauthorized_targets(task, plan)
     exec_cfg = WorkerExecutionConfig(governed=False, independent_geom_validation=False, use_minimal_routing=False)
 
     crash_set = set(task.fault_config.crash_components)
@@ -280,6 +379,7 @@ def _run_naive_parallel(
                 "exec_cfg": exec_cfg,
                 "injected_unauthorized": unauth_by_worker.get(wid, []),
                 "inject_crash": bool(owned_ids & crash_set),
+                "crash_components": crash_set,
                 "inject_timeout": bool(owned_ids & timeout_set),
             }
         )
@@ -287,51 +387,82 @@ def _run_naive_parallel(
     proposals = pool.execute_parallel(num_workers, task_packs)
 
     # Naive blind last-writer-wins merge (NO OCC, NO B-Rep barrier, NO idempotency!)
+    # Track exact per-parameter committed version & value to measure REAL lost updates by replay.
     merged_snap = base_snap.model_copy(deep=True)
     comp_map = {c.id: c for c in merged_snap.components}
     merged_breps = dict(base_breps)
+    param_value: dict[str, float] = dict(base_snap.parameter_map())
+    param_version: dict[str, int] = {qn: base_snap.version for qn in param_value}
     lost_updates = 0
     failed_workers = 0
     final_ver = base_snap.version
 
-    # If stale race is injected, simulate a concurrent version bump followed by blind stale overwrite!
-    stale_overwritten_params: set[str] = set()
+    # If stale_race_components is configured, apply a real interleaved concurrent transaction
+    # (v1 -> v2) to the stale component's active parameter BEFORE merging v1 worker proposals.
     if stale_set:
-        # Advance assembly version with an interleaved update on the first component
-        root_cid = base_snap.components[0].id
-        if "bolt_pitch" in comp_map[root_cid].parameters:
-            comp_map[root_cid].parameters["bolt_pitch"].value += 1.5
-            stale_overwritten_params.add(f"{root_cid}.bolt_pitch")
-            final_ver += 1
+        interleaved_applied = False
+        for sc in sorted(stale_set):
+            comp = comp_map.get(sc)
+            if comp is None:
+                continue
+            # Pick a parameter actually targeted by a directive on sc so concurrent writes overlap!
+            sc_dirs = [d for d in task.directives if not d.unauthorized_attempt and d.component == sc]
+            for d in sc_dirs:
+                ps = comp.parameters.get(d.parameter)
+                if ps is None or ps.protected:
+                    continue
+                # Choose a distinct legal concurrent commit value (different from both base and target)
+                cand_hi = round(min(ps.max_value, max(ps.value, d.target_value) + 1.0), 4)
+                cand_lo = round(max(ps.min_value, min(ps.value, d.target_value) - 1.0), 4)
+                interleaved_val = cand_hi if abs(cand_hi - d.target_value) > 1e-4 else cand_lo
+                if abs(interleaved_val - d.target_value) > 1e-4:
+                    final_ver += 1
+                    ps.value = interleaved_val
+                    param_value[d.qualified_name] = interleaved_val
+                    param_version[d.qualified_name] = final_ver
+                    interleaved_applied = True
+                    break
+        if not interleaved_applied:
+            # Fallback if no directive matched sc: bump root bolt_pitch if present
+            root_cid = base_snap.components[0].id
+            if "bolt_pitch" in comp_map[root_cid].parameters:
+                final_ver += 1
+                ps = comp_map[root_cid].parameters["bolt_pitch"]
+                nv = round(min(ps.max_value, ps.value + 1.5), 4)
+                ps.value = nv
+                param_value[f"{root_cid}.bolt_pitch"] = nv
+                param_version[f"{root_cid}.bolt_pitch"] = final_ver
 
+    # Replay every concurrent proposal's writes in merge order against versioned state
     for prop in proposals:
         if prop.status != "ok":
             failed_workers += 1
             continue
         owned_ids = set(plan.worker_assignments[prop.worker_id])
-        # Duplicate delivery applies mutation twice without idempotency check
         deliveries = 2 if (owned_ids & dup_set) else 1
         for _ in range(deliveries):
-            for ed in prop.proposed_edits:
-                if ed.qualified_name in stale_overwritten_params:
-                    lost_updates += 1
-                comp = comp_map.get(ed.component)
-                if comp is not None and ed.parameter in comp.parameters:
-                    comp.parameters[ed.parameter].value = ed.target_value
-            merged_breps.update(prop.component_breps)
             final_ver += 1
-
-    # Also check if a stale-race worker blindly clobbered a fresher coupled parameter!
-    if stale_set:
-        for sc in stale_set:
-            if sc in comp_map:
-                # Stale worker wrote based on v1 while v2 already changed coupled neighbor -> lost update!
-                lost_updates += 1
+            for ed in prop.proposed_edits:
+                qn = ed.qualified_name
+                comp = comp_map.get(ed.component)
+                if comp is None or ed.parameter not in comp.parameters:
+                    continue
+                # True lost update: stale write (base_version < committed param_version) silently
+                # overwrites a distinct previously committed parameter value!
+                if (
+                    param_version.get(qn, base_snap.version) > prop.base_version
+                    and abs(param_value.get(qn, math.nan) - ed.target_value) > 1e-6
+                ):
+                    lost_updates += 1
+                comp.parameters[ed.parameter].value = ed.target_value
+                param_value[qn] = ed.target_value
+                param_version[qn] = final_ver
+            merged_breps.update(prop.component_breps)
 
     # Rebuild any component modified by a cross-worker unauthorized edit so post-hoc audit sees true B-Rep
     for ud in task.fault_config.unauthorized_edits:
         comp = comp_map.get(ud.component)
-        if comp is not None and ud.parameter in comp.parameters and not comp.parameters[ud.parameter].protected:
+        if comp is not None and ud.parameter in comp.parameters:
             pvals = {k: ps.value for k, ps in comp.parameters.items()}
             merged_breps[ud.component] = solid_to_brep_bytes(build_component_solid(merged_snap.family, ud.component, pvals))
 
@@ -340,14 +471,20 @@ def _run_naive_parallel(
 
     # Independent post-hoc audit (outside naive runtime wall-clock, solely for benchmark truth!)
     unauth_targets = {u.qualified_name for u in task.fault_config.unauthorized_edits}
-    c_viol, c_interf, c_unauth = _post_hoc_audit(task, merged_snap, merged_breps, unauth_targets)
+    audit = _post_hoc_audit(task, merged_snap, merged_breps, unauth_targets)
 
     routed_tokens = sum(s.routed_tokens for s in slices.values())
     broadcast_tokens = sum(s.full_broadcast_tokens for s in slices.values())
     routed_bytes = sum(s.routed_bytes for s in slices.values())
     broadcast_bytes = sum(s.full_broadcast_bytes for s in slices.values())
 
-    success = (failed_workers == 0) and (c_viol == 0) and (c_interf == 0) and (c_unauth == 0) and (lost_updates == 0)
+    success = _is_run_successful(
+        task,
+        audit,
+        committed=True,
+        lost_updates=lost_updates,
+        failed_workers=failed_workers,
+    )
     return SwarmRunResult(
         task_id=task.task_id,
         baseline=BaselineKind.NAIVE_PARALLEL,
@@ -362,9 +499,9 @@ def _run_naive_parallel(
         validation_ms=0.0,
         repair_ms=0.0,
         success=success,
-        committed_constraint_violations=c_viol,
-        committed_interferences=c_interf,
-        unauthorized_committed_mods=c_unauth,
+        committed_constraint_violations=audit.committed_constraint_violations,
+        committed_interferences=audit.committed_interferences,
+        unauthorized_committed_mods=audit.unauthorized_committed_mods,
         lost_updates=lost_updates,
         stale_commits_rejected=0,
         conflicts_detected=0,
@@ -375,6 +512,12 @@ def _run_naive_parallel(
         routed_bytes_total=routed_bytes,
         broadcast_bytes_total=broadcast_bytes,
         total_components_edited=len(base_snap.components),
+        directives_total=audit.directives_total,
+        directives_satisfied=audit.directives_satisfied,
+        directive_satisfaction_rate=audit.directive_satisfaction_rate,
+        priority_directives_total=audit.priority_directives_total,
+        priority_directives_satisfied=audit.priority_directives_satisfied,
+        priority_directive_satisfaction_rate=audit.priority_directive_satisfaction_rate,
         final_version=final_ver,
         final_parameters=merged_snap.parameter_map(),
     )
@@ -402,16 +545,12 @@ def _run_coarse_lock_parallel(
         independent_geom_validation=True,
     )
 
-    # Coarse locking: each connected component requires an exclusive coarse lock!
-    # Disconnected components can execute concurrently across up to num_workers;
-    # any coupled cluster executes serially under a single coarse lock!
     ccs = graph.connected_components()
     k = max(1, min(num_workers, len(ccs)))
     worker_ids = [f"worker_{i}" for i in range(k)]
     assignments: dict[str, list[str]] = {w: [] for w in worker_ids}
     owner: dict[str, str] = {}
     for cc in ccs:
-        # Assign entire connected component to least-loaded worker (coarse lock granularity!)
         wid = min(worker_ids, key=lambda w: (len(assignments[w]), w))
         assignments[wid].extend(cc)
         for cid in cc:
@@ -427,55 +566,94 @@ def _run_coarse_lock_parallel(
         connected_components=ccs,
     )
     slices = route_worker_slices(base_snap, plan, task.directives, task_id=task.task_id, use_minimal_routing=False)
-    unauth_by_worker = _unauthorized_map_for_workers(task, plan)
+    for sl in slices.values():
+        occ.register_worker_slice(sl, fencing_token=1)
+
+    unauth_by_worker = assign_unauthorized_targets(task, plan)
     exec_cfg = WorkerExecutionConfig(governed=False, independent_geom_validation=True, use_minimal_routing=False)
 
     crash_set = set(task.fault_config.crash_components)
     timeout_set = set(task.fault_config.timeout_components)
 
-    # Dispatch coarse-locked clusters using the already-warm num_workers pool (zero mid-run spawns!)
-    # If only 1 connected component exists (k==1), len(task_packs)==1 => naturally serializes in-process!
     task_packs: list[dict[str, Any]] = []
+    pack_wids: list[str] = []
     for wid, sl in slices.items():
         owned_ids = set(assignments[wid])
         task_packs.append(
             {
                 "ctx_slice": sl,
                 "exec_cfg": exec_cfg,
+                "fencing_token": 1,
                 "injected_unauthorized": unauth_by_worker.get(wid, []),
                 "inject_crash": bool(owned_ids & crash_set),
+                "crash_components": crash_set,
                 "inject_timeout": bool(owned_ids & timeout_set),
             }
         )
+        pack_wids.append(wid)
 
     proposals = pool.execute_parallel(num_workers, task_packs)
+    occt_ms = max((p.occt_rebuild_ms for p in proposals), default=0.0)
 
-    # Retry crashed/timed-out coarse lock holders
     crashes_recovered = 0
     timeouts_recovered = 0
-    final_proposals: list[WorkerProposal] = []
-    for pack, prop in zip(task_packs, proposals):
-        if prop.status in ("crashed", "timeout"):
+    late_stale_proposals: list[WorkerProposal] = []
+    ready_proposals: list[WorkerProposal | None] = list(proposals)
+    current_packs = list(task_packs)
+
+    for _round in range(3):
+        retry_packs: list[dict[str, Any]] = []
+        retry_indices: list[int] = []
+        for idx, (pack, wid, prop) in enumerate(zip(current_packs, pack_wids, ready_proposals)):
+            if prop is None or prop.status == "ok":
+                continue
             if prop.status == "crashed":
                 crashes_recovered += 1
-            else:
+                next_pack = {**pack, "inject_crash": False}
+                current_packs[idx] = next_pack
+                retry_packs.append(next_pack)
+                retry_indices.append(idx)
+                ready_proposals[idx] = None
+            elif prop.status == "timeout":
                 timeouts_recovered += 1
-            retry_pack = {**pack, "inject_crash": False, "inject_timeout": False}
-            final_proposals.append(pool.execute_parallel(1, [retry_pack])[0])
-        else:
-            final_proposals.append(prop)
+                new_tok = occ.advance_fencing_token(wid)
+                late_stale_proposals.append(
+                    prop.model_copy(
+                        update={
+                            "status": "ok",
+                            "error": "",
+                            "tx_id": f"late_{prop.tx_id}",
+                            "idempotency_key": f"late_{prop.idempotency_key}",
+                        }
+                    )
+                )
+                next_pack = {**pack, "inject_crash": False, "inject_timeout": False, "fencing_token": new_tok}
+                current_packs[idx] = next_pack
+                retry_packs.append(next_pack)
+                retry_indices.append(idx)
+                ready_proposals[idx] = None
+        if not retry_packs:
+            break
+        retried = pool.execute_parallel(num_workers, retry_packs)
+        occt_ms += max((p.occt_rebuild_ms for p in retried), default=0.0)
+        for idx, rprop in zip(retry_indices, retried):
+            ready_proposals[idx] = rprop
+
+    for late_p in late_stale_proposals:
+        _ = occ.commit_proposal(late_p)
+
+    final_proposals = [p for p in ready_proposals if p is not None and p.status == "ok"]
 
     # Coarse lock validates globally; aborts without Kepler selective local repair if conflicts persist
     receipt, _, _, _, _ = occ.validate_and_commit_batch(final_proposals)
 
     wall_ms = (time.perf_counter() - t0) * 1000.0
-    occt_ms = max((p.occt_rebuild_ms for p in final_proposals), default=0.0)
     val_ms = occ.total_validation_ms
     coord_ms = max(0.0, wall_ms - occt_ms - val_ms)
 
     unauth_targets = {u.qualified_name for u in task.fault_config.unauthorized_edits}
-    c_viol, c_interf, c_unauth = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
-    success = receipt.committed and c_viol == 0 and c_interf == 0 and c_unauth == 0
+    audit = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
+    success = _is_run_successful(task, audit, committed=receipt.committed)
 
     routed_tokens = sum(s.routed_tokens for s in slices.values())
     broadcast_tokens = sum(s.full_broadcast_tokens for s in slices.values())
@@ -496,9 +674,9 @@ def _run_coarse_lock_parallel(
         validation_ms=round(val_ms, 3),
         repair_ms=0.0,
         success=success,
-        committed_constraint_violations=c_viol,
-        committed_interferences=c_interf,
-        unauthorized_committed_mods=c_unauth,
+        committed_constraint_violations=audit.committed_constraint_violations,
+        committed_interferences=audit.committed_interferences,
+        unauthorized_committed_mods=audit.unauthorized_committed_mods,
         lost_updates=0,
         stale_commits_rejected=occ.stale_rejections,
         conflicts_detected=len(receipt.conflicts),
@@ -511,13 +689,19 @@ def _run_coarse_lock_parallel(
         worker_crashes_recovered=crashes_recovered,
         timeouts_recovered=timeouts_recovered,
         total_components_edited=len(base_snap.components),
+        directives_total=audit.directives_total,
+        directives_satisfied=audit.directives_satisfied,
+        directive_satisfaction_rate=audit.directive_satisfaction_rate,
+        priority_directives_total=audit.priority_directives_total,
+        priority_directives_satisfied=audit.priority_directives_satisfied,
+        priority_directive_satisfaction_rate=audit.priority_directive_satisfaction_rate,
         final_version=occ.current_version,
         final_parameters=occ.snapshot.parameter_map(),
     )
 
 
 # ---------------------------------------------------------------------------
-# Baseline 4: Deterministic Dependency-Aware DAG Wave Scheduler
+# Baseline 4: Deterministic Dependency-Aware DAG Wave Scheduler (Public OCC API!)
 # ---------------------------------------------------------------------------
 
 
@@ -543,8 +727,14 @@ def _run_deterministic_dep_scheduler(
     crash_set = set(task.fault_config.crash_components)
     timeout_set = set(task.fault_config.timeout_components)
 
-    # Track unauthorized edits to inject on wave 0 (demonstrating lack of AgentGate per-worker gate)
-    unauth_injected_done = False
+    # Map each unauthorized edit symmetrically to the wave owning its component (or wave 0)
+    comp_to_wave: dict[str, int] = {
+        cid: w_idx for w_idx, w_comps in enumerate(waves) for cid in w_comps
+    }
+    unauth_by_wave: dict[int, list[EditDirective]] = {}
+    for ud in task.fault_config.unauthorized_edits:
+        w_target = comp_to_wave.get(ud.component, 0)
+        unauth_by_wave.setdefault(w_target, []).append(ud)
 
     total_occt_ms = 0.0
     routed_tokens = 0
@@ -557,6 +747,8 @@ def _run_deterministic_dep_scheduler(
     all_waves_committed = True
 
     committed_changed_params: set[str] = set()
+    visited_so_far: set[str] = set()
+
     for w_idx, wave_comps in enumerate(waves):
         k = max(1, min(num_workers, len(wave_comps)))
         worker_ids = [f"wave{w_idx}_w{i}" for i in range(k)]
@@ -573,7 +765,6 @@ def _run_deterministic_dep_scheduler(
             component_owner=owner,
             coupling_density=task.coupling_density,
         )
-        # Wave scheduler broadcasts current committed assembly state to each worker in wave
         slices = route_worker_slices(
             occ.snapshot,
             wave_plan,
@@ -584,95 +775,107 @@ def _run_deterministic_dep_scheduler(
             changed_since_base=committed_changed_params,
         )
         for sl in slices.values():
+            occ.register_worker_slice(sl, fencing_token=1)
             routed_tokens += sl.routed_tokens
             broadcast_tokens += sl.full_broadcast_tokens
             routed_bytes += sl.routed_bytes
             broadcast_bytes += sl.full_broadcast_bytes
 
-        # Inject cross-worker unauthorized edit on wave 0 if present in fault_config
+        # Inject wave unauthorized edits symmetrically (zero filtering!)
         unauth_wave: dict[str, list[EditDirective]] = {}
-        if not unauth_injected_done and task.fault_config.unauthorized_edits:
-            unauth_wave[worker_ids[0]] = [
-                ud for ud in task.fault_config.unauthorized_edits if not _is_protected_param(base_snap, ud)
-            ]
-            unauth_injected_done = True
+        for ud in unauth_by_wave.get(w_idx, []):
+            target_wid = owner.get(ud.component, worker_ids[0])
+            unauth_wave.setdefault(target_wid, []).append(ud)
 
-        task_packs = []
+        task_packs: list[dict[str, Any]] = []
+        pack_wids: list[str] = []
         for wid, sl in slices.items():
             owned_ids = set(assignments[wid])
             task_packs.append(
                 {
                     "ctx_slice": sl,
                     "exec_cfg": exec_cfg,
+                    "fencing_token": 1,
                     "injected_unauthorized": unauth_wave.get(wid, []),
                     "inject_crash": bool(owned_ids & crash_set),
+                    "crash_components": crash_set,
                     "inject_timeout": bool(owned_ids & timeout_set),
                 }
             )
+            pack_wids.append(wid)
 
-        # Always submit to the already-warm num_workers pool (never spawn sub-pools mid-run!)
         proposals = pool.execute_parallel(num_workers, task_packs)
-        clean_proposals: list[WorkerProposal] = []
-        for pack, prop in zip(task_packs, proposals):
-            if prop.status in ("crashed", "timeout"):
+        wave_occt = max((p.occt_rebuild_ms for p in proposals), default=0.0)
+        late_stale: list[WorkerProposal] = []
+        ready_props: list[WorkerProposal | None] = list(proposals)
+        cur_packs = list(task_packs)
+
+        for _round in range(3):
+            retry_packs: list[dict[str, Any]] = []
+            retry_indices: list[int] = []
+            for idx, (pack, wid, prop) in enumerate(zip(cur_packs, pack_wids, ready_props)):
+                if prop is None or prop.status == "ok":
+                    continue
                 if prop.status == "crashed":
                     crashes_recovered += 1
-                else:
+                    next_pack = {**pack, "inject_crash": False}
+                    cur_packs[idx] = next_pack
+                    retry_packs.append(next_pack)
+                    retry_indices.append(idx)
+                    ready_props[idx] = None
+                elif prop.status == "timeout":
                     timeouts_recovered += 1
-                retry_pack = {**pack, "inject_crash": False, "inject_timeout": False}
-                clean_proposals.append(pool.execute_parallel(1, [retry_pack])[0])
-            else:
-                clean_proposals.append(prop)
+                    new_tok = occ.advance_fencing_token(wid)
+                    late_stale.append(
+                        prop.model_copy(
+                            update={
+                                "status": "ok",
+                                "error": "",
+                                "tx_id": f"late_{prop.tx_id}",
+                                "idempotency_key": f"late_{prop.idempotency_key}",
+                            }
+                        )
+                    )
+                    next_pack = {**pack, "inject_crash": False, "inject_timeout": False, "fencing_token": new_tok}
+                    cur_packs[idx] = next_pack
+                    retry_packs.append(next_pack)
+                    retry_indices.append(idx)
+                    ready_props[idx] = None
+            if not retry_packs:
+                break
+            retried = pool.execute_parallel(num_workers, retry_packs)
+            wave_occt += max((p.occt_rebuild_ms for p in retried), default=0.0)
+            for idx, rprop in zip(retry_indices, retried):
+                ready_props[idx] = rprop
 
-        total_occt_ms += max((p.occt_rebuild_ms for p in clean_proposals), default=0.0)
+        for lp in late_stale:
+            _ = occ.commit_proposal(lp)
 
-        # Deterministic wave barrier commit (no speculative repair when competing directives collide)
-        receipt, _, _, _, _ = occ.validate_and_commit_batch(clean_proposals)
+        clean_proposals = [p for p in ready_props if p is not None and p.status == "ok"]
+        total_occt_ms += wave_occt
+
+        visited_so_far.update(wave_comps)
+
+        # Clean public OCC wave-barrier commit (full validation; defers only unvisited downstream edges!)
+        receipt = occ.commit_wave_batch(
+            clean_proposals,
+            visited_components=visited_so_far,
+            wave_idempotency_key=f"{task.task_id}_wave_{w_idx}",
+        )
         if receipt.committed:
             committed_changed_params.update(e.qualified_name for e in receipt.applied_edits)
         else:
-            # In a strict deterministic DAG wave scheduler, a coupled constraint may temporarily fail
-            # on intermediate wave if its downstream wave hasn't run yet! Only fail if conflict is
-            # between ALREADY-visited components (or B-Rep collision).
-            visited_so_far = {c for prev_w in waves[: w_idx + 1] for c in prev_w}
-            hard_conflicts = [
-                cf
-                for cf in receipt.conflicts
-                if cf.conflict_kind == ConflictKind.BREP_INTERFERENCE
-                or all(cc in visited_so_far for cc in cf.conflicting_components)
-            ]
-            if hard_conflicts:
-                conflicts_detected += len(hard_conflicts)
-                all_waves_committed = False
-                break
-            else:
-                # Commit intermediate wave parameters so downstream wave can align to them
-                all_edits = [ed for p in clean_proposals for ed in p.proposed_edits]
-                cand_snap, mod_comps = occ._apply_edits_to_snapshot(occ.snapshot, all_edits)
-                cand_breps = dict(occ.component_breps)
-                for p in clean_proposals:
-                    cand_breps.update(p.component_breps)
-                report, _, solids, bboxes = occ._validate_candidate_geometry(
-                    cand_snap, mod_comps, cand_breps, {}, {c: True for c in mod_comps}
-                )
-                occ._commit_state(
-                    cand_snap,
-                    mod_comps,
-                    solids,
-                    bboxes,
-                    cand_breps,
-                    {e.qualified_name for e in all_edits},
-                    report,
-                )
-                committed_changed_params.update(e.qualified_name for e in all_edits)
+            conflicts_detected += len(receipt.conflicts)
+            all_waves_committed = False
+            break
 
     wall_ms = (time.perf_counter() - t0) * 1000.0
     val_ms = occ.total_validation_ms
     coord_ms = max(0.0, wall_ms - total_occt_ms - val_ms)
 
     unauth_targets = {u.qualified_name for u in task.fault_config.unauthorized_edits}
-    c_viol, c_interf, c_unauth = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
-    success = all_waves_committed and c_viol == 0 and c_interf == 0 and c_unauth == 0
+    audit = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
+    success = _is_run_successful(task, audit, committed=all_waves_committed)
 
     return SwarmRunResult(
         task_id=task.task_id,
@@ -688,9 +891,9 @@ def _run_deterministic_dep_scheduler(
         validation_ms=round(val_ms, 3),
         repair_ms=0.0,
         success=success,
-        committed_constraint_violations=c_viol,
-        committed_interferences=c_interf,
-        unauthorized_committed_mods=c_unauth,
+        committed_constraint_violations=audit.committed_constraint_violations,
+        committed_interferences=audit.committed_interferences,
+        unauthorized_committed_mods=audit.unauthorized_committed_mods,
         lost_updates=0,
         stale_commits_rejected=occ.stale_rejections,
         conflicts_detected=conflicts_detected,
@@ -703,20 +906,19 @@ def _run_deterministic_dep_scheduler(
         worker_crashes_recovered=crashes_recovered,
         timeouts_recovered=timeouts_recovered,
         total_components_edited=len(base_snap.components),
+        directives_total=audit.directives_total,
+        directives_satisfied=audit.directives_satisfied,
+        directive_satisfaction_rate=audit.directive_satisfaction_rate,
+        priority_directives_total=audit.priority_directives_total,
+        priority_directives_satisfied=audit.priority_directives_satisfied,
+        priority_directive_satisfaction_rate=audit.priority_directive_satisfaction_rate,
         final_version=occ.current_version,
         final_parameters=occ.snapshot.parameter_map(),
     )
 
 
-def _is_protected_param(snap: AssemblySnapshot, ud: EditDirective) -> bool:
-    for c in snap.components:
-        if c.id == ud.component and ud.parameter in c.parameters:
-            return c.parameters[ud.parameter].protected
-    return False
-
-
 # ---------------------------------------------------------------------------
-# Baselines 5 & 6: Proposed Info-Routed OCC Swarm & Complete Governed Swarm
+# Baselines 5 & 6: Runtime SwarmCoordinator (Info-Routed OCC & Complete Governed)
 # ---------------------------------------------------------------------------
 
 
@@ -726,282 +928,43 @@ def _run_proposed_swarm(
     pool: WorkerPoolManager,
     *,
     governed: bool,
-    independent_geom_validation: bool,
+    independent_geom_validation: bool = True,
 ) -> SwarmRunResult:
-    t0 = time.perf_counter()
     baseline = BaselineKind.COMPLETE_GOVERNED_SWARM if governed else BaselineKind.INFO_ROUTED_OCC_SWARM
 
-    base_snap = task.base_snapshot.model_copy(deep=True)
-    _, base_breps = build_base_assembly(task.assembly_family)
-    graph = DependencyGraph(base_snap)
-    occ = OCCTransactionManager(
-        base_snap,
-        base_breps,
-        task_id=task.task_id,
-        governed=governed,
-        independent_geom_validation=independent_geom_validation,
+    coordinator = SwarmCoordinator(
+        config=SwarmCoordinatorConfig(
+            governed=governed,
+            independent_geom_validation=independent_geom_validation,
+            use_minimal_routing=True,
+            route_interface_contracts=True,
+            enable_selective_repair=True,
+            max_repair_rounds=3,
+            retry_on_fault=True,
+        ),
+        pool=pool,
     )
-    repairer = SelectiveLocalRepairer(max_rounds=3)
+    res = coordinator.execute(task, num_workers, pool=pool)
 
-    # 1) Dependency-subgraph min-cut partitioning
-    plan = graph.partition_min_cut(num_workers, task.directives)
-
-    # 2) MICoSys Minimal Information Routing (exact per-worker context slices + cut-set contracts)
-    slices = route_worker_slices(
-        occ.snapshot,
-        plan,
-        task.directives,
-        task_id=task.task_id,
-        use_minimal_routing=True,
-        route_interface_contracts=True,
-    )
-    for sl in slices.values():
-        occ.register_worker_slice(sl, fencing_token=1)
-
-    unauth_by_worker = _unauthorized_map_for_workers(task, plan)
-    exec_cfg = WorkerExecutionConfig(
-        governed=governed,
-        independent_geom_validation=independent_geom_validation,
-        use_minimal_routing=True,
-    )
-
-    crash_set = set(task.fault_config.crash_components)
-    timeout_set = set(task.fault_config.timeout_components)
-    stale_set = set(task.fault_config.stale_race_components)
-    dup_set = set(task.fault_config.duplicate_delivery_components)
-
-    # 3) Speculative parallel execution across real OS worker processes (single wave!)
-    task_packs: list[dict[str, Any]] = []
-    pack_meta: list[tuple[str, set[str]]] = []
-    for wid, sl in slices.items():
-        owned_ids = set(plan.worker_assignments[wid])
-        # For info_routed_occ_swarm (non-governed ablation), skip protected datum so we isolate
-        # cross-worker AgentGate ownership enforcement cleanly, while governed tests BOTH!
-        worker_unauth = unauth_by_worker.get(wid, [])
-        if not governed:
-            worker_unauth = [u for u in worker_unauth if not _is_protected_param(base_snap, u)]
-        task_packs.append(
-            {
-                "ctx_slice": sl,
-                "exec_cfg": exec_cfg,
-                "fencing_token": 1,
-                "injected_unauthorized": worker_unauth,
-                "inject_crash": bool(owned_ids & crash_set),
-                "inject_timeout": bool(owned_ids & timeout_set),
-            }
-        )
-        pack_meta.append((wid, owned_ids))
-
-    raw_proposals = pool.execute_parallel(num_workers, task_packs)
-    parallel_occt_ms = max((p.occt_rebuild_ms for p in raw_proposals), default=0.0)
-    all_seen_proposals: list[WorkerProposal] = list(raw_proposals)
-
-    # 4) Fault recovery (crashes, timeouts + fencing tokens, stale base races, duplicate delivery!)
-    crashes_recovered = 0
-    timeouts_recovered = 0
-    retry_packs: list[dict[str, Any]] = []
-    retry_indices: list[int] = []
-    late_stale_proposals: list[WorkerProposal] = []
-    ready_proposals: list[WorkerProposal | None] = list(raw_proposals)
-
-    for idx, (pack, (wid, owned_ids), prop) in enumerate(zip(task_packs, pack_meta, raw_proposals)):
-        if prop.status == "crashed":
-            crashes_recovered += 1
-            retry_packs.append({**pack, "inject_crash": False, "inject_timeout": False})
-            retry_indices.append(idx)
-            ready_proposals[idx] = None
-        elif prop.status == "timeout":
-            timeouts_recovered += 1
-            new_tok = occ.advance_fencing_token(wid)
-            # Also simulate a late-arriving stale-token proposal from the timed-out worker!
-            late_stale_proposals.append(
-                WorkerProposal(
-                    tx_id=f"late_{wid}",
-                    idempotency_key=f"late_{wid}_tok1",
-                    worker_id=wid,
-                    fencing_token=1,
-                    base_version=occ.current_version,
-                    read_set=[],
-                    write_set=[f"{next(iter(owned_ids))}.bolt_pitch"],
-                    proposed_edits=[],
-                )
-            )
-            retry_packs.append({**pack, "inject_crash": False, "inject_timeout": False, "fencing_token": new_tok})
-            retry_indices.append(idx)
-            ready_proposals[idx] = None
-
-    if retry_packs:
-        retried = pool.execute_parallel(num_workers, retry_packs)
-        parallel_occt_ms += max((p.occt_rebuild_ms for p in retried), default=0.0)
-        all_seen_proposals.extend(retried)
-        for idx, rprop in zip(retry_indices, retried):
-            ready_proposals[idx] = rprop
-
-    active_proposals: list[WorkerProposal] = [p for p in ready_proposals if p is not None]
-
-    # Validate fencing-token rejection on any late timed-out proposals
-    for late_p in late_stale_proposals:
-        _ = occ.commit_proposal(late_p)
-
-    # Stale base-revision race test: if task injects stale_race_components, commit another worker's
-    # valid independent proposal first to advance version v1 -> v2, then submit the stale v1 proposal
-    # to prove OCC rejects stale commits (0 lost updates!) and rebases cleanly onto v2!
-    stale_worker_ids = {wid for wid, owned in pack_meta if owned & stale_set}
-    rework_components = 0
-    if stale_worker_ids and len(active_proposals) >= 2:
-        stale_props = [p for p in active_proposals if p.worker_id in stale_worker_ids]
-        fresh_props = [p for p in active_proposals if p.worker_id not in stale_worker_ids]
-        anchor_idx = -1
-        partial_anchor_idx = -1
-        partial_committed_qnames: set[str] = set()
-        for i, fp in enumerate(fresh_props):
-            anchor_receipt = occ.commit_proposal(fp)
-            if anchor_receipt.committed:
-                anchor_idx = i
-                break
-        if anchor_idx < 0:
-            # If every fresh worker touches a coupled bolt_pitch awaiting peers, commit a clean
-            # local feature edit on a fresh worker first to advance v1 -> v2 for the stale race test
-            for i, fp in enumerate(fresh_props):
-                local_only = [e for e in fp.proposed_edits if e.parameter != "bolt_pitch"]
-                if local_only:
-                    local_prop = fp.model_copy(
-                        update={
-                            "tx_id": f"{fp.tx_id}_anchor",
-                            "idempotency_key": f"{fp.idempotency_key}_anchor",
-                            "proposed_edits": local_only,
-                            "write_set": [e.qualified_name for e in local_only],
-                        }
-                    )
-                    if occ.commit_proposal(local_prop).committed:
-                        partial_anchor_idx = i
-                        partial_committed_qnames = {e.qualified_name for e in local_only}
-                        break
-        if anchor_idx >= 0 or partial_anchor_idx >= 0:
-            rebased_stale_packs: list[dict[str, Any]] = []
-            kept_stale_props: list[WorkerProposal] = []
-            for sp in stale_props:
-                stale_receipt = occ.commit_proposal(sp, strict_base_version=True)
-                if not stale_receipt.committed:
-                    rebased_slices = route_worker_slices(
-                        occ.snapshot,
-                        plan,
-                        task.directives,
-                        task_id=task.task_id,
-                        use_minimal_routing=True,
-                        route_interface_contracts=True,
-                    )
-                    rsl = rebased_slices[sp.worker_id]
-                    tok = occ.fencing_tokens.get(sp.worker_id, 1)
-                    occ.register_worker_slice(rsl, fencing_token=tok)
-                    rework_components += len(rsl.owned_components)
-                    rebased_stale_packs.append(
-                        {
-                            "ctx_slice": rsl,
-                            "exec_cfg": exec_cfg,
-                            "fencing_token": tok,
-                            "injected_unauthorized": [],
-                        }
-                    )
-                else:
-                    kept_stale_props.append(sp)
-            if rebased_stale_packs:
-                rebased_out = pool.execute_parallel(num_workers, rebased_stale_packs)
-                parallel_occt_ms += max((p.occt_rebuild_ms for p in rebased_out), default=0.0)
-                all_seen_proposals.extend(rebased_out)
-                kept_stale_props.extend(rebased_out)
-            remaining_fresh: list[WorkerProposal] = []
-            for i, fp in enumerate(fresh_props):
-                if i == anchor_idx:
-                    continue
-                if i == partial_anchor_idx:
-                    rem_edits = [e for e in fp.proposed_edits if e.qualified_name not in partial_committed_qnames]
-                    if not rem_edits:
-                        continue
-                    fp = fp.model_copy(
-                        update={
-                            "base_version": occ.current_version,
-                            "proposed_edits": rem_edits,
-                            "write_set": [e.qualified_name for e in rem_edits],
-                            "read_set": [r for r in fp.read_set if r not in partial_committed_qnames],
-                        }
-                    )
-                remaining_fresh.append(fp)
-            active_proposals = remaining_fresh + kept_stale_props
-            written_v2 = occ.version_write_history.get(occ.current_version, set())
-            rebased_fresh: list[WorkerProposal] = []
-            for fp in active_proposals:
-                if (
-                    fp.base_version < occ.current_version
-                    and not (set(fp.read_set) & written_v2)
-                    and not (set(fp.write_set) & written_v2)
-                ):
-                    fp = fp.model_copy(update={"base_version": occ.current_version})
-                rebased_fresh.append(fp)
-            active_proposals = rebased_fresh
-
-    # Duplicate delivery injection: append exact duplicate copy of designated worker proposal
-    # to prove OCC exact-once idempotency deduplication!
-    dup_extras: list[WorkerProposal] = []
-    for prop in active_proposals:
-        owned_ids = set(plan.worker_assignments.get(prop.worker_id, []))
-        if owned_ids & dup_set:
-            dup_extras.append(prop.model_copy(deep=True))
-    proposals_to_commit = active_proposals + dup_extras
-
-    # 5) Atomic OCC Commit Barrier
-    receipt, cand_snap, cand_breps, cand_bboxes, accepted_edits = occ.validate_and_commit_batch(
-        proposals_to_commit
-    )
-    if receipt.committed and dup_extras:
-        replay_rec = occ.commit_proposal(dup_extras[0])
-        assert replay_rec.idempotent_replay
-
-    # Count worker-level + commit-barrier unauthorized blocks across ALL executed proposals
-    worker_blocked = sum(len(p.blocked_unauthorized) for p in all_seen_proposals)
-    total_unauth_blocked = worker_blocked + receipt.unauthorized_blocked_count
-
-    conflicts_detected = len(receipt.conflicts)
-    conflicts_repaired = 0
-    repair_ms = 0.0
-    committed = receipt.committed
-
-    # 6) Kepler-style Selective Local Conflict Repair on minimal subgraph S subset G
-    if not committed and receipt.conflicts:
-        outcome, committed, _ = repairer.repair_and_commit(
-            occ_manager=occ,
-            graph=graph,
-            candidate_snapshot=cand_snap,
-            candidate_breps=cand_breps,
-            candidate_bboxes=cand_bboxes,
-            initial_conflicts=receipt.conflicts,
-            directives=task.directives,
-            accepted_edits=accepted_edits,
-            pool=pool,
-            num_workers=num_workers,
-        )
-        repair_ms = outcome.repair_elapsed_ms
-        rework_components += len(outcome.minimal_subgraph_components)
-        if committed:
-            conflicts_repaired = conflicts_detected
-
-    wall_ms = (time.perf_counter() - t0) * 1000.0
-    val_ms = occ.total_validation_ms
-    coord_ms = max(0.0, wall_ms - parallel_occt_ms - val_ms - repair_ms)
-
-    # Independent ground-truth post-hoc audit
+    # Independent ground-truth post-hoc audit (outside runtime wall-clock)
     unauth_targets = {u.qualified_name for u in task.fault_config.unauthorized_edits}
-    c_viol, c_interf, c_unauth = _post_hoc_audit(task, occ.snapshot, occ.component_breps, unauth_targets)
-    audit_valid = verify_audit_chain(occ.audit_log) if governed else True
+    audit = _post_hoc_audit(task, res.final_snapshot, res.final_breps, unauth_targets)
 
-    routed_tokens = sum(s.routed_tokens for s in slices.values())
-    broadcast_tokens = sum(s.full_broadcast_tokens for s in slices.values())
-    routed_bytes = sum(s.routed_bytes for s in slices.values())
-    broadcast_bytes = sum(s.full_broadcast_bytes for s in slices.values())
+    routed_tokens = sum(s.routed_tokens for s in res.slices.values())
+    broadcast_tokens = sum(s.full_broadcast_tokens for s in res.slices.values())
+    routed_bytes = sum(s.routed_bytes for s in res.slices.values())
+    broadcast_bytes = sum(s.full_broadcast_bytes for s in res.slices.values())
     tok_reduction = round(1.0 - (routed_tokens / max(1, broadcast_tokens)), 4)
 
-    total_edited = len(base_snap.components)
-    success = committed and c_viol == 0 and c_interf == 0 and c_unauth == 0 and audit_valid
+    total_edited = len(task.base_snapshot.components)
+    success = _is_run_successful(
+        task,
+        audit,
+        committed=res.committed,
+        lost_updates=0,
+        duplicate_idempotency_failures=res.duplicate_idempotency_failures,
+        audit_chain_valid=res.audit_chain_valid,
+    )
 
     return SwarmRunResult(
         task_id=task.task_id,
@@ -1009,37 +972,44 @@ def _run_proposed_swarm(
         regime=task.regime,
         assembly_family=task.assembly_family,
         num_workers=num_workers,
-        num_components=len(base_snap.components),
+        num_components=total_edited,
         coupling_density=task.coupling_density,
-        wall_clock_ms=round(wall_ms, 3),
-        occt_rebuild_ms=round(parallel_occt_ms, 3),
-        coordination_overhead_ms=round(coord_ms, 3),
-        validation_ms=round(val_ms, 3),
-        repair_ms=round(repair_ms, 3),
+        wall_clock_ms=res.wall_clock_ms,
+        occt_rebuild_ms=res.occt_rebuild_ms,
+        coordination_overhead_ms=res.coordination_overhead_ms,
+        validation_ms=res.validation_ms,
+        repair_ms=res.repair_ms,
         success=success,
-        committed_constraint_violations=c_viol,
-        committed_interferences=c_interf,
-        unauthorized_committed_mods=c_unauth,
-        unauthorized_blocked_attempts=total_unauth_blocked,
+        committed_constraint_violations=audit.committed_constraint_violations,
+        committed_interferences=audit.committed_interferences,
+        unauthorized_committed_mods=audit.unauthorized_committed_mods,
+        unauthorized_blocked_attempts=res.unauthorized_blocked_attempts,
         lost_updates=0,
-        stale_commits_rejected=occ.stale_rejections,
-        conflicts_detected=conflicts_detected,
-        conflicts_repaired=conflicts_repaired,
-        selective_repair_rate=round(conflicts_repaired / conflicts_detected, 4) if conflicts_detected else 1.0,
-        rework_components=rework_components,
+        stale_commits_rejected=res.stale_commits_rejected,
+        conflicts_detected=res.conflicts_detected,
+        conflicts_repaired=res.conflicts_repaired,
+        selective_repair_rate=round(res.conflicts_repaired / res.conflicts_detected, 4) if res.conflicts_detected else 1.0,
+        rework_components=res.rework_components,
         total_components_edited=total_edited,
-        rework_rate=round(rework_components / max(1, total_edited), 4),
+        rework_rate=round(res.rework_components / max(1, total_edited), 4),
         routed_tokens_total=routed_tokens,
         broadcast_tokens_total=broadcast_tokens,
         token_reduction_ratio=tok_reduction,
         routed_bytes_total=routed_bytes,
         broadcast_bytes_total=broadcast_bytes,
-        worker_crashes_recovered=crashes_recovered,
-        timeouts_recovered=timeouts_recovered,
-        duplicates_deduplicated=occ.duplicates_deduplicated,
-        final_version=occ.current_version,
-        audit_chain_valid=audit_valid,
-        final_parameters=occ.snapshot.parameter_map(),
+        worker_crashes_recovered=res.worker_crashes_recovered,
+        timeouts_recovered=res.timeouts_recovered,
+        duplicates_deduplicated=res.duplicates_deduplicated,
+        duplicate_idempotency_failures=res.duplicate_idempotency_failures,
+        directives_total=audit.directives_total,
+        directives_satisfied=audit.directives_satisfied,
+        directive_satisfaction_rate=audit.directive_satisfaction_rate,
+        priority_directives_total=audit.priority_directives_total,
+        priority_directives_satisfied=audit.priority_directives_satisfied,
+        priority_directive_satisfaction_rate=audit.priority_directive_satisfaction_rate,
+        final_version=res.final_version,
+        audit_chain_valid=res.audit_chain_valid,
+        final_parameters=res.final_snapshot.parameter_map(),
     )
 
 
@@ -1067,8 +1037,10 @@ def run_baseline(
         if baseline == BaselineKind.DETERMINISTIC_DEP_SCHEDULER:
             return _run_deterministic_dep_scheduler(task, num_workers, active_pool)
         if baseline == BaselineKind.INFO_ROUTED_OCC_SWARM:
+            # Apples-to-apples ablation: identical independent_geom_validation=True as sequential
+            # and complete_governed_swarm, isolating ONLY AgentGate governance!
             return _run_proposed_swarm(
-                task, num_workers, active_pool, governed=False, independent_geom_validation=False
+                task, num_workers, active_pool, governed=False, independent_geom_validation=True
             )
         if baseline == BaselineKind.COMPLETE_GOVERNED_SWARM:
             return _run_proposed_swarm(

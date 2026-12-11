@@ -47,17 +47,17 @@ All published benchmarks and exported STEP/STL geometry run exclusively on the o
 
 ### Build 2 — Engineering Review Console & PostgreSQL Load Test
 
-Seeded PostgreSQL 17 with **100,000 revisions, 100,000 validation checks, and 1,000,000 audit events** (`scripts/load_test_console.py`, 1,050 concurrent live HTTP requests, 0 errors):
+Seeded PostgreSQL 17 with **100,000 revisions, 100,000 validation checks, and 1,000,000 audit events** (`scripts/load_test_console.py`, archived in `runs/build2_load_test/summary.json`, 840 concurrent live HTTP requests, 0 errors):
 
 | Endpoint | Backing SQL Object | p50 | p95 | p99 | RPS |
 |---|---|---:|---:|---:|---:|
-| Next `GET /api/review-queue` | `v_assembly_review_queue` | 10.4 ms | **32.1 ms** | 37.2 ms | 661 |
-| Next `GET /api/assemblies/[id]` | `v_revision_lineage_summary` | 14.6 ms | **19.2 ms** | 44.1 ms | 499 |
-| Next `GET /api/revisions/[id]/diff` | `v_parameter_diff_report` | 8.8 ms | **10.6 ms** | 11.1 ms | 883 |
-| Next `GET /api/revisions/[id]/audit` | `v_authorization_audit_summary` (1M) | 15.8 ms | **30.1 ms** | 37.5 ms | 441 |
-| Next `GET /api/assemblies/[id]/impact` | `fn_component_impact_tree` (recursive CTE) | 6.0 ms | **14.6 ms** | 16.2 ms | 1,084 |
-| Go `GET /api/v1/assemblies` | indexed `assemblies` | 2.5 ms | **5.9 ms** | 16.6 ms | 2,448 |
-| Go `GET /api/v1/impact/...` | `fn_component_impact_tree` | 2.4 ms | **7.0 ms** | 8.1 ms | 2,596 |
+| Next `GET /api/review-queue` | `v_assembly_review_queue` | 10.6 ms | **40.5 ms** | 47.0 ms | 538 |
+| Next `GET /api/assemblies/[id]` | `v_revision_lineage_summary` | 13.8 ms | **33.7 ms** | 49.6 ms | 510 |
+| Next `GET /api/revisions/[id]/diff` | `v_parameter_diff_report` | 8.4 ms | **11.2 ms** | 11.7 ms | 904 |
+| Next `GET /api/revisions/[id]/audit` | `v_authorization_audit_summary` (1M) | 13.3 ms | **18.5 ms** | 22.2 ms | 561 |
+| Next `GET /api/assemblies/[id]/impact` | `fn_component_impact_tree` (recursive CTE) | 5.7 ms | **16.2 ms** | 19.0 ms | 1,080 |
+| Go `GET /api/v1/assemblies` | indexed `assemblies` | 2.0 ms | **4.8 ms** | 13.6 ms | 3,011 |
+| Go `GET /api/v1/impact/...` | `fn_component_impact_tree` | 2.0 ms | **5.5 ms** | 6.6 ms | 3,363 |
 
 Passed 7/7 migration, `SIGKILL` interruption recovery, append-only trigger, concurrent OCC race, lineage/validation commit guard, and fail-closed auth tests (`scripts/test_migrations.py`), plus all Go `-race` tests.
 

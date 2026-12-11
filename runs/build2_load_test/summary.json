@@ -1,0 +1,91 @@
+{
+  "all_pass": true,
+  "results": [
+    {
+      "endpoint": "Next GET /api/review-queue (v_assembly_review_queue)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 537.6,
+      "p50_ms": 10.63,
+      "p95_ms": 40.54,
+      "p99_ms": 46.96,
+      "max_ms": 47.49,
+      "mean_ms": 12.62
+    },
+    {
+      "endpoint": "Next GET /api/assemblies/[id] (v_revision_lineage_summary)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 509.5,
+      "p50_ms": 13.79,
+      "p95_ms": 33.72,
+      "p99_ms": 49.62,
+      "max_ms": 50.02,
+      "mean_ms": 15.33
+    },
+    {
+      "endpoint": "Next GET /api/revisions/[id]/diff (v_parameter_diff_report)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 903.5,
+      "p50_ms": 8.39,
+      "p95_ms": 11.24,
+      "p99_ms": 11.72,
+      "max_ms": 11.83,
+      "mean_ms": 8.57
+    },
+    {
+      "endpoint": "Next GET /api/revisions/[id]/audit (v_authorization_audit_summary + 1M)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 561.3,
+      "p50_ms": 13.33,
+      "p95_ms": 18.52,
+      "p99_ms": 22.22,
+      "max_ms": 22.99,
+      "mean_ms": 13.87
+    },
+    {
+      "endpoint": "Next GET /api/assemblies/[id]/impact (fn_component_impact_tree)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 1080.4,
+      "p50_ms": 5.72,
+      "p95_ms": 16.21,
+      "p99_ms": 19.02,
+      "max_ms": 20.62,
+      "mean_ms": 7.21
+    },
+    {
+      "endpoint": "Go   GET /api/v1/assemblies",
+      "requests": 120,
+      "errors": 0,
+      "rps": 3010.5,
+      "p50_ms": 1.99,
+      "p95_ms": 4.75,
+      "p99_ms": 13.57,
+      "max_ms": 14.05,
+      "mean_ms": 2.56
+    },
+    {
+      "endpoint": "Go   GET /api/v1/impact/[asm]/[comp] (fn_component_impact_tree)",
+      "requests": 120,
+      "errors": 0,
+      "rps": 3363.4,
+      "p50_ms": 1.97,
+      "p95_ms": 5.52,
+      "p99_ms": 6.6,
+      "max_ms": 8.13,
+      "mean_ms": 2.28
+    }
+  ],
+  "scale": {
+    "assemblies": 50,
+    "revisions": 100000,
+    "validation_results": 100000,
+    "audit_events": 1000000,
+    "requests_per_endpoint": 120,
+    "total_requests": 840,
+    "sla_p95_ms": 200.0
+  }
+}

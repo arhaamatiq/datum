@@ -29,7 +29,7 @@
 
 ## 3. Build 2 — Engineering Review Console
 
-- Load-tested on live PostgreSQL 17 seeded with **100,000 revisions, 100,000 validation results, and 1,000,000 audit events** (`scripts/load_test_console.py`): all 7 Next.js & Go metadata endpoints achieved **5.9–32.1 ms p95** (0 errors across 1,050 requests; 6×–34× faster than the 200 ms SLA).
+- Load-tested on live PostgreSQL 17 seeded with **100,000 revisions, 100,000 validation results, and 1,000,000 audit events** (`scripts/load_test_console.py`, archived in `runs/build2_load_test/summary.json`): all 7 Next.js & Go metadata endpoints achieved **4.8–40.5 ms p95** (0 errors across 840 requests; 5×–42× faster than the 200 ms SLA).
 - Hardened against concurrent migrations (8 parallel processes), mid-migration `SIGKILL` recovery, concurrent OCC commit races, stale-lineage commits (`40001`), unvalidated commits (`22023`), invalid restores (`22023`), `|` hash-injection, and unauthenticated reviewer elevation.
 
 ## 4. Build 3 — Parallel CAD Agent Swarm
@@ -40,7 +40,7 @@
 - **Fairness**: Both sequential and parallel baselines invoke identical `solve_context_slice`, run `independent_geom_validation=True`, and receive symmetric crash/timeout/unauthorized injections (sequential pays real serial retry time on crash). Success mandates both zero safety/constraint violations AND per-directive target satisfaction (`Prio-1 Dir Sat == 100%`).
 
 ### Key Findings & Failure Regimes
-- **Where parallelism wins**: At 8 workers, `complete_governed_swarm` achieves **2.57×** (`independent`), **2.75×** (`sparse_coupling`, vs. `1.48×` DAG scheduler), **2.64×** (`moderate_coupling`), **2.09×** (`conflicting_requests`, preserving 100% of priority-1 targets while repairing 24.7% conflict subgraphs), and **3.22×** (`fault_and_stale`, where sequential pays full serial crash retry).
+- **Where parallelism wins**: At 8 workers, `complete_governed_swarm` achieves **2.57×** (`independent`), **2.75×** (`sparse_coupling`, vs. `1.89×` DAG scheduler), **2.64×** (`moderate_coupling`), **2.09×** (`conflicting_requests`, preserving 100% of priority-1 targets while repairing 24.7% conflict subgraphs), and **3.22×** (`fault_and_stale`, where sequential pays full serial crash retry).
 - **Where parallelism diminishes (Amdahl & dense coupling)**:
   1. Serial commit-barrier B-Rep deserialization and global interference validation cap 8-worker speedup to ~2.5–2.8× and flatten 16-worker scaling (`2.66–2.83×`).
   2. On `dense_coupling` (`0.757` edge density), cut-set conflicts force 100% selective repair, reducing 8-worker speedup to **1.53×** `[1.47, 1.58]`.
@@ -49,5 +49,5 @@
 ## 5. Raw Artifacts
 
 - Build 1 receipts & reports: `packages/datum-eval/data/build1_v2_results/`
-- Build 2 load & migration scripts: `scripts/load_test_console.py`, `scripts/test_migrations.py`
+- Build 2 load & migration scripts + archived receipt: `scripts/load_test_console.py`, `scripts/test_migrations.py`, `runs/build2_load_test/summary.json`
 - Build 3 receipts & report: `runs/build3_swarm/benchmark_report.md`, `summary_stats.json`, `raw_receipts.json`

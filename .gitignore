@@ -1,0 +1,50 @@
+# Private project notes, recruiting intelligence, credentials, local scratch
+priv/
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*serial*
+*.lic
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+.ruff_cache/
+*.egg-info/
+dist/
+build/
+
+# Node / Next.js
+node_modules/
+.next/
+out/
+coverage/
+*.tsbuildinfo
+
+# Go
+services/exchange/bin/
+
+# C# / .NET
+native/**/bin/
+native/**/obj/
+
+# CAD runtime artifacts & large generated runs
+runs/
+data/work/
+*.stl
+*.step
+*.stp
+*.glb
+*.gltf
+*.SLDPRT
+*.SLDASM
+!data/fixtures/**/*.step
+!data/fixtures/**/*.SLDPRT
+!data/fixtures/**/*.SLDASM
+
+# OS
+.DS_Store

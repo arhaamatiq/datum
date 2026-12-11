@@ -156,7 +156,15 @@ class ChangeScopePolicy(BaseModel):
     allowed_parameters: list[str]  # qualified "comp.param"
     protected_parameters: list[str] = Field(default_factory=list)
     allowed_operations: list[str] = Field(
-        default_factory=lambda: ["inspect", "read", "modify_parameter", "rebuild", "validate", "stage_revision"]
+        default_factory=lambda: [
+            "inspect",
+            "read",
+            "modify_parameter",
+            "rebuild",
+            "validate",
+            "stage_revision",
+            "commit_revision",
+        ]
     )
     require_human_approval: bool = True
     parameter_bounds: dict[str, tuple[float, float]] = Field(default_factory=dict)

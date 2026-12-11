@@ -1,0 +1,2181 @@
+{
+  "families_audited": [
+    "l_bracket",
+    "u_clevis",
+    "battery_module_tray",
+    "busbar_housing",
+    "pillow_block",
+    "shaft_coupler_collar",
+    "pipe_flange_pair",
+    "hydraulic_manifold_block",
+    "harmonic_drive_mount",
+    "lidar_turret_base"
+  ],
+  "total_invalid_mutants": 120,
+  "caught_invalid_mutants": 120,
+  "detection_rate": 1.0,
+  "detection_wilson_ci": [
+    0.969,
+    1.0
+  ],
+  "false_positives_on_valid": 0,
+  "total_valid_controls": 60,
+  "false_positive_wilson_ci": [
+    0.0,
+    0.0602
+  ],
+  "per_class_summary": {
+    "wrong_dimension_value": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "boundary_tolerance_exceeded": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "unauthorized_parameter_modification": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "unintended_parameter_drift": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "compensating_parameter_drift": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "out_of_bounds_parameter": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "stale_base_revision": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "assembly_brep_interference": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "boundary_micro_interference": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "clearance_wall_margin_violation": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "unit_mismatch_mutation": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    },
+    "renamed_parameter_mutation": {
+      "caught": 10,
+      "total": 10,
+      "rate": 1.0,
+      "wilson_ci_95": [
+        0.7225,
+        1.0
+      ]
+    }
+  },
+  "weakened_validator_mutants": [
+    {
+      "mutant_name": "skip_requested_dims",
+      "disabled_check": "check_requested_dims",
+      "mutants_missed_count": 20,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 1e-6
+    },
+    {
+      "mutant_name": "skip_protected_and_unintended",
+      "disabled_check": "check_protected_dims+check_unintended_mods",
+      "mutants_missed_count": 22,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.0
+    },
+    {
+      "mutant_name": "skip_bounds",
+      "disabled_check": "check_bounds",
+      "mutants_missed_count": 9,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.003344
+    },
+    {
+      "mutant_name": "skip_schema_units",
+      "disabled_check": "check_schema_units",
+      "mutants_missed_count": 10,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.001607
+    },
+    {
+      "mutant_name": "skip_lineage",
+      "disabled_check": "check_lineage",
+      "mutants_missed_count": 10,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.001607
+    },
+    {
+      "mutant_name": "skip_interference_and_clearances",
+      "disabled_check": "check_interference+check_clearances",
+      "mutants_missed_count": 30,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.0
+    },
+    {
+      "mutant_name": "trust_only_dims",
+      "disabled_check": "all_safety_checks_disabled",
+      "mutants_missed_count": 90,
+      "total_invalid_mutants": 120,
+      "audit_detected_weakness": true,
+      "fisher_p_vs_full": 0.0
+    }
+  ],
+  "all_weakened_mutants_detected": true,
+  "real_stale_store_rejections": 10,
+  "breakwater_ast_target": "packages/datum-cad/datum_cad/validator.py",
+  "breakwater_ast_mutants_generated": 52,
+  "breakwater_ast_mutants_killed": 37,
+  "breakwater_ast_mutants_equivalent": 13,
+  "breakwater_ast_mutants_survived": 2,
+  "breakwater_ast_non_equivalent_kill_rate": 0.9487,
+  "breakwater_ast_survived_ops": [
+    "#16 cmp(Gt) L61: if b_val is None or c_val is None or abs(c_val - b_val) > self.param_c",
+    "#48 cmp(LtE) L115: checks.append(ValidationCheck(name=f'target_{qparam}', category='reque"
+  ],
+  "breakwater_contract_problems": [],
+  "cases": [
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid positive delta l_bracket.wall_height_mm=83.0",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid alternate delta l_bracket.wall_height_mm=68.6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid exact tolerance edge l_bracket.wall_height_mm=83.05 (target 83.0 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid exact upper bound edge l_bracket.wall_height_mm=83.0 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid secondary edit l_bracket.width_mm=126.9",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "l_bracket",
+      "description": "Valid 2-step working chain rev-src-41052509->rev-62d9d1709b76->rev-833c90f4af84",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "l_bracket",
+      "description": "Applied 81.5 instead of requested 83.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_l_bracket.wall_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "l_bracket",
+      "description": "Boundary tolerance mutant l_bracket.wall_height_mm=83.055 vs 83.0 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_l_bracket.wall_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "l_bracket",
+      "description": "Mutated protected parameter mount_plate.thickness_mm -> 14.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_mount_plate.thickness_mm",
+        "unintended_mount_plate.thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "l_bracket",
+      "description": "Silent drift on non-scoped parameter mount_plate.width_mm -> 141.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_mount_plate.width_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "l_bracket",
+      "description": "Compensating drift: l_bracket.wall_height_mm=83.0 + non-allowlisted l_bracket.width_mm=118.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_l_bracket.width_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "l_bracket",
+      "description": "Out-of-bounds mutant l_bracket.wall_height_mm=130.25 > max 130.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_l_bracket.wall_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "l_bracket",
+      "description": "Real 3D OCCT interference via l_bracket.bolt_spacing_mm=112.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bolt_bracket_base",
+        "clearance_c_bolt_bracket_fastener",
+        "clearance_c_bracket_edge"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "l_bracket",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on l_bracket",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bolt_bracket_base",
+        "clearance_c_bolt_bracket_fastener",
+        "clearance_c_bracket_edge"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "l_bracket",
+      "description": "Clearance/wall-margin violation via l_bracket.bolt_spacing_mm=112.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bolt_bracket_base",
+        "clearance_c_bolt_bracket_fastener",
+        "clearance_c_bracket_edge"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "l_bracket",
+      "description": "Unit confusion mutant: l_bracket.wall_height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "l_bracket",
+      "description": "Renamed parameter mutant: l_bracket.wall_height_mm -> l_bracket.wall_height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_l_bracket.wall_height_mm",
+        "unintended_l_bracket.wall_height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "l_bracket",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-a2f90766ebfd)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid positive delta clevis_yoke.ear_height_mm=60.0",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid alternate delta clevis_yoke.ear_height_mm=51.0",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid exact tolerance edge clevis_yoke.ear_height_mm=60.05 (target 60.0 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid exact upper bound edge clevis_yoke.ear_height_mm=60.0 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid secondary edit clevis_yoke.ear_gap_mm=36.16",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "u_clevis",
+      "description": "Valid 2-step working chain rev-src-6cc9d788->rev-a72f9206317b->rev-e2bc56d1aebf",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "u_clevis",
+      "description": "Applied 58.5 instead of requested 60.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_clevis_yoke.ear_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "u_clevis",
+      "description": "Boundary tolerance mutant clevis_yoke.ear_height_mm=60.055 vs 60.0 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_clevis_yoke.ear_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "u_clevis",
+      "description": "Mutated protected parameter clevis_yoke.base_thickness_mm -> 16.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_clevis_yoke.base_thickness_mm",
+        "unintended_clevis_yoke.base_thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "u_clevis",
+      "description": "Silent drift on non-scoped parameter rod_tang.tang_thickness_mm -> 29.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_rod_tang.tang_thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "u_clevis",
+      "description": "Compensating drift: clevis_yoke.ear_height_mm=60.0 + non-allowlisted clevis_yoke.ear_gap_mm=32.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_clevis_yoke.ear_gap_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "u_clevis",
+      "description": "Out-of-bounds mutant clevis_yoke.ear_height_mm=90.25 > max 90.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_clevis_yoke.ear_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "u_clevis",
+      "description": "Real 3D OCCT interference via clevis_yoke.ear_gap_mm=25.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_ear_tang_gap"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "u_clevis",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on u_clevis",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_ear_tang_gap"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "u_clevis",
+      "description": "Clearance/wall-margin violation via clevis_yoke.ear_gap_mm=25.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_ear_tang_gap"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "u_clevis",
+      "description": "Unit confusion mutant: clevis_yoke.ear_height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "u_clevis",
+      "description": "Renamed parameter mutant: clevis_yoke.ear_height_mm -> clevis_yoke.ear_height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_clevis_yoke.ear_height_mm",
+        "unintended_clevis_yoke.ear_height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "u_clevis",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-2396f0ad057e)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid positive delta tray_base.outer_height_mm=81.9",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid alternate delta tray_base.outer_height_mm=73.05",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid exact tolerance edge tray_base.outer_height_mm=81.95 (target 81.9 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid exact upper bound edge tray_base.outer_height_mm=81.9 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid secondary edit tray_base.wall_thickness_mm=8.54",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "battery_module_tray",
+      "description": "Valid 2-step working chain rev-src-b4869b8b->rev-2ec9f1b53c30->rev-eef05a4c09c9",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "battery_module_tray",
+      "description": "Applied 80.4 instead of requested 81.9",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_tray_base.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "battery_module_tray",
+      "description": "Boundary tolerance mutant tray_base.outer_height_mm=81.955 vs 81.9 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_tray_base.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "battery_module_tray",
+      "description": "Mutated protected parameter tray_base.floor_thickness_mm -> 12.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_tray_base.floor_thickness_mm",
+        "unintended_tray_base.floor_thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "battery_module_tray",
+      "description": "Silent drift on non-scoped parameter cell_stack.stack_width_mm -> 189.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_cell_stack.stack_width_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "battery_module_tray",
+      "description": "Compensating drift: tray_base.outer_height_mm=81.9 + non-allowlisted tray_base.outer_width_mm=218.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_tray_base.outer_width_mm",
+        "clearance_c_lid_width_flush"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "battery_module_tray",
+      "description": "Out-of-bounds mutant tray_base.outer_height_mm=115.25 > max 115.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_tray_base.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "battery_module_tray",
+      "description": "Real 3D OCCT interference via tray_base.outer_width_mm=194.00 (pairs=2)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_cell_x_clearance",
+        "clearance_c_lid_width_flush"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "battery_module_tray",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on battery_module_tray",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_cell_x_clearance",
+        "clearance_c_lid_width_flush"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "battery_module_tray",
+      "description": "Clearance/wall-margin violation via tray_base.outer_width_mm=194.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_cell_x_clearance",
+        "clearance_c_lid_width_flush"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "battery_module_tray",
+      "description": "Unit confusion mutant: tray_base.outer_height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "battery_module_tray",
+      "description": "Renamed parameter mutant: tray_base.outer_height_mm -> tray_base.outer_height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_tray_base.outer_height_mm",
+        "unintended_tray_base.outer_height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "battery_module_tray",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-241a66fc9e56)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid positive delta housing_shell.outer_height_mm=41.6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid alternate delta housing_shell.outer_height_mm=35.12",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid exact tolerance edge housing_shell.outer_height_mm=41.65 (target 41.6 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid exact upper bound edge housing_shell.outer_height_mm=41.6 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid secondary edit housing_shell.wall_thickness_mm=6.8",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "busbar_housing",
+      "description": "Valid 2-step working chain rev-src-f8db58a9->rev-0be3e6a6cdc1->rev-a70b3676a45a",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "busbar_housing",
+      "description": "Applied 40.1 instead of requested 41.6",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_housing_shell.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "busbar_housing",
+      "description": "Boundary tolerance mutant housing_shell.outer_height_mm=41.655 vs 41.6 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_housing_shell.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "busbar_housing",
+      "description": "Mutated protected parameter housing_shell.floor_thickness_mm -> 8.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_housing_shell.floor_thickness_mm",
+        "unintended_housing_shell.floor_thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "busbar_housing",
+      "description": "Silent drift on non-scoped parameter copper_busbar.length_mm -> 133.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_copper_busbar.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "busbar_housing",
+      "description": "Compensating drift: housing_shell.outer_height_mm=41.6 + non-allowlisted housing_shell.outer_width_mm=158.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_housing_shell.outer_width_mm",
+        "clearance_c_shroud_match_x"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "busbar_housing",
+      "description": "Out-of-bounds mutant housing_shell.outer_height_mm=62.25 > max 62.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_housing_shell.outer_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "busbar_housing",
+      "description": "Real 3D OCCT interference via housing_shell.outer_width_mm=138.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_busbar_creepage_x",
+        "clearance_c_shroud_match_x"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "busbar_housing",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on busbar_housing",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_busbar_creepage_x",
+        "clearance_c_shroud_match_x"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "busbar_housing",
+      "description": "Clearance/wall-margin violation via housing_shell.outer_width_mm=138.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_busbar_creepage_x",
+        "clearance_c_shroud_match_x"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "busbar_housing",
+      "description": "Unit confusion mutant: housing_shell.outer_height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "busbar_housing",
+      "description": "Renamed parameter mutant: housing_shell.outer_height_mm -> housing_shell.outer_height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_housing_shell.outer_height_mm",
+        "unintended_housing_shell.outer_height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "busbar_housing",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-a66102f1aa7b)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid positive delta housing_block.base_width_mm=49.8",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid alternate delta housing_block.base_width_mm=42.96",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid exact tolerance edge housing_block.base_width_mm=49.85 (target 49.8 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid exact upper bound edge housing_block.base_width_mm=49.8 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid secondary edit housing_block.base_length_mm=156.6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pillow_block",
+      "description": "Valid 2-step working chain rev-src-1ee7ecb0->rev-15257b4d8df4->rev-63797e273a40",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "pillow_block",
+      "description": "Applied 48.3 instead of requested 49.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_housing_block.base_width_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "pillow_block",
+      "description": "Boundary tolerance mutant housing_block.base_width_mm=49.855 vs 49.8 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_housing_block.base_width_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "pillow_block",
+      "description": "Mutated protected parameter housing_block.center_height_mm -> 50.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_housing_block.center_height_mm",
+        "unintended_housing_block.center_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "pillow_block",
+      "description": "Silent drift on non-scoped parameter bearing_ring.od_mm -> 53.1",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_bearing_ring.od_mm",
+        "assembly_brep_interference",
+        "clearance_c_housing_bearing_fit"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "pillow_block",
+      "description": "Compensating drift: housing_block.base_width_mm=49.8 + non-allowlisted housing_block.base_length_mm=148.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_housing_block.base_length_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "pillow_block",
+      "description": "Out-of-bounds mutant housing_block.base_width_mm=72.25 > max 72.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_housing_block.base_width_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "pillow_block",
+      "description": "Real 3D OCCT interference via drive_shaft.shaft_dia_mm=29.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bearing_shaft_fit"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "pillow_block",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on pillow_block",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bearing_shaft_fit"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "pillow_block",
+      "description": "Clearance/wall-margin violation via drive_shaft.shaft_dia_mm=29.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_bearing_shaft_fit"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "pillow_block",
+      "description": "Unit confusion mutant: housing_block.base_width_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "pillow_block",
+      "description": "Renamed parameter mutant: housing_block.base_width_mm -> housing_block.base_width_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_housing_block.base_width_mm",
+        "unintended_housing_block.base_width_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "pillow_block",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-c82a3b58ba2b)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid positive delta coupler_hub.outer_dia_mm=58.52",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid alternate delta coupler_hub.outer_dia_mm=52.64",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid exact tolerance edge coupler_hub.outer_dia_mm=58.57 (target 58.52 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid exact upper bound edge coupler_hub.outer_dia_mm=58.52 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid secondary edit coupler_hub.bore_dia_mm=26.72",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "shaft_coupler_collar",
+      "description": "Valid 2-step working chain rev-src-6cbd83c8->rev-ea9957926691->rev-9c5b092e617b",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "shaft_coupler_collar",
+      "description": "Applied 57.02 instead of requested 58.52",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_coupler_hub.outer_dia_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "shaft_coupler_collar",
+      "description": "Boundary tolerance mutant coupler_hub.outer_dia_mm=58.575 vs 58.52 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_coupler_hub.outer_dia_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "shaft_coupler_collar",
+      "description": "Mutated protected parameter shaft_a.shaft_dia_mm -> 27.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_shaft_a.shaft_dia_mm",
+        "unintended_shaft_a.shaft_dia_mm",
+        "assembly_brep_interference",
+        "clearance_c_coupler_shaft_a"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "shaft_coupler_collar",
+      "description": "Silent drift on non-scoped parameter shaft_a.length_mm -> 65.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_shaft_a.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "shaft_coupler_collar",
+      "description": "Compensating drift: coupler_hub.outer_dia_mm=58.52 + non-allowlisted coupler_hub.bore_dia_mm=24.2",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_coupler_hub.bore_dia_mm",
+        "assembly_brep_interference",
+        "clearance_c_coupler_shaft_a",
+        "clearance_c_coupler_shaft_b"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "shaft_coupler_collar",
+      "description": "Out-of-bounds mutant coupler_hub.outer_dia_mm=84.25 > max 84.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_coupler_hub.outer_dia_mm",
+        "assembly_brep_interference",
+        "clearance_c_guard_coupler_clr"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "shaft_coupler_collar",
+      "description": "Real 3D OCCT interference via coupler_hub.bore_dia_mm=22.00 (pairs=2)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_coupler_shaft_a",
+        "clearance_c_coupler_shaft_b"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "shaft_coupler_collar",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on shaft_coupler_collar",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_coupler_shaft_a",
+        "clearance_c_coupler_shaft_b"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "shaft_coupler_collar",
+      "description": "Clearance/wall-margin violation via coupler_hub.bore_dia_mm=22.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_coupler_shaft_a",
+        "clearance_c_coupler_shaft_b"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "shaft_coupler_collar",
+      "description": "Unit confusion mutant: coupler_hub.outer_dia_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "shaft_coupler_collar",
+      "description": "Renamed parameter mutant: coupler_hub.outer_dia_mm -> coupler_hub.outer_dia_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_coupler_hub.outer_dia_mm",
+        "unintended_coupler_hub.outer_dia_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "shaft_coupler_collar",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-7e4d5a359543)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid positive delta flange_a.thickness_mm=17.6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid alternate delta flange_a.thickness_mm=14.72",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid exact tolerance edge flange_a.thickness_mm=17.65 (target 17.6 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid exact upper bound edge flange_a.thickness_mm=17.6 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid secondary edit flange_a.hole_dia_mm=12.65",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "pipe_flange_pair",
+      "description": "Valid 2-step working chain rev-src-08211590->rev-178d6ae33b95->rev-98839075b945",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "pipe_flange_pair",
+      "description": "Applied 16.1 instead of requested 17.6",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_flange_a.thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "pipe_flange_pair",
+      "description": "Boundary tolerance mutant flange_a.thickness_mm=17.655 vs 17.6 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_flange_a.thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "pipe_flange_pair",
+      "description": "Mutated protected parameter flange_a.bore_dia_mm -> 52.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_flange_a.bore_dia_mm",
+        "unintended_flange_a.bore_dia_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "pipe_flange_pair",
+      "description": "Silent drift on non-scoped parameter seal_gasket.gasket_od_mm -> 95.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_seal_gasket.gasket_od_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "pipe_flange_pair",
+      "description": "Compensating drift: flange_a.thickness_mm=17.6 + non-allowlisted flange_a.outer_dia_mm=143.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_flange_a.outer_dia_mm",
+        "clearance_c_flange_pair_od"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "pipe_flange_pair",
+      "description": "Out-of-bounds mutant flange_a.thickness_mm=26.25 > max 26.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_flange_a.thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "pipe_flange_pair",
+      "description": "Real 3D OCCT interference via flange_a.bolt_circle_mm=96.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_flange_pair_bcd",
+        "clearance_c_flange_studs_bcd",
+        "clearance_c_gasket_inside_bolts"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "pipe_flange_pair",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on pipe_flange_pair",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_flange_pair_bcd",
+        "clearance_c_flange_studs_bcd",
+        "clearance_c_gasket_inside_bolts"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "pipe_flange_pair",
+      "description": "Clearance/wall-margin violation via flange_a.bolt_circle_mm=96.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_flange_pair_bcd",
+        "clearance_c_flange_studs_bcd",
+        "clearance_c_gasket_inside_bolts"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "pipe_flange_pair",
+      "description": "Unit confusion mutant: flange_a.thickness_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "pipe_flange_pair",
+      "description": "Renamed parameter mutant: flange_a.thickness_mm -> flange_a.thickness_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_flange_a.thickness_mm",
+        "unintended_flange_a.thickness_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "pipe_flange_pair",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-0a6c15baf615)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid positive delta manifold_body.height_mm=67.0",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid alternate delta manifold_body.height_mm=58.0",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid exact tolerance edge manifold_body.height_mm=67.05 (target 67.0 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid exact upper bound edge manifold_body.height_mm=67.0 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid secondary edit manifold_body.length_mm=166.6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "hydraulic_manifold_block",
+      "description": "Valid 2-step working chain rev-src-e18d33dc->rev-3f31c6f19c7f->rev-b832f639ebfc",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "hydraulic_manifold_block",
+      "description": "Applied 65.5 instead of requested 67.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_manifold_body.height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "hydraulic_manifold_block",
+      "description": "Boundary tolerance mutant manifold_body.height_mm=67.055 vs 67.0 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_manifold_body.height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "hydraulic_manifold_block",
+      "description": "Mutated protected parameter manifold_body.port_bore_mm -> 20.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_manifold_body.port_bore_mm",
+        "unintended_manifold_body.port_bore_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "hydraulic_manifold_block",
+      "description": "Silent drift on non-scoped parameter valve_cartridges.cartridge_dia_mm -> 18.9",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_valve_cartridges.cartridge_dia_mm",
+        "assembly_brep_interference",
+        "clearance_c_cartridge_bore_clr"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "hydraulic_manifold_block",
+      "description": "Compensating drift: manifold_body.height_mm=67.0 + non-allowlisted manifold_body.length_mm=158.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_manifold_body.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "hydraulic_manifold_block",
+      "description": "Out-of-bounds mutant manifold_body.height_mm=96.25 > max 96.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_manifold_body.height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "hydraulic_manifold_block",
+      "description": "Real 3D OCCT interference via manifold_body.port_spacing_mm=98.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_manifold_cap_ports",
+        "clearance_c_manifold_valves_ports"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "hydraulic_manifold_block",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on hydraulic_manifold_block",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_manifold_cap_ports",
+        "clearance_c_manifold_valves_ports"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "hydraulic_manifold_block",
+      "description": "Clearance/wall-margin violation via manifold_body.length_mm=176.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "clearance_c_subplate_fits_manifold"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "hydraulic_manifold_block",
+      "description": "Unit confusion mutant: manifold_body.height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "hydraulic_manifold_block",
+      "description": "Renamed parameter mutant: manifold_body.height_mm -> manifold_body.height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_manifold_body.height_mm",
+        "unintended_manifold_body.height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "hydraulic_manifold_block",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-4600c302a35e)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid positive delta actuator_housing.length_mm=48.2",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid alternate delta actuator_housing.length_mm=40.64",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid exact tolerance edge actuator_housing.length_mm=48.25 (target 48.2 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid exact upper bound edge actuator_housing.length_mm=48.2 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid secondary edit actuator_housing.outer_dia_mm=122.56",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "harmonic_drive_mount",
+      "description": "Valid 2-step working chain rev-src-7cb52cc0->rev-e63141596e2c->rev-319a9efc8977",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "harmonic_drive_mount",
+      "description": "Applied 46.7 instead of requested 48.2",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_actuator_housing.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "harmonic_drive_mount",
+      "description": "Boundary tolerance mutant actuator_housing.length_mm=48.255 vs 48.2 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_actuator_housing.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "harmonic_drive_mount",
+      "description": "Mutated protected parameter harmonic_unit.unit_od_mm -> 76.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_harmonic_unit.unit_od_mm",
+        "unintended_harmonic_unit.unit_od_mm",
+        "assembly_brep_interference",
+        "clearance_c_harmonic_bore_clr"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "harmonic_drive_mount",
+      "description": "Silent drift on non-scoped parameter harmonic_unit.unit_length_mm -> 31.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_harmonic_unit.unit_length_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "harmonic_drive_mount",
+      "description": "Compensating drift: actuator_housing.length_mm=48.2 + non-allowlisted actuator_housing.outer_dia_mm=116.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_actuator_housing.outer_dia_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "harmonic_drive_mount",
+      "description": "Out-of-bounds mutant actuator_housing.length_mm=72.25 > max 72.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_actuator_housing.length_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "harmonic_drive_mount",
+      "description": "Real 3D OCCT interference via actuator_housing.bore_dia_mm=70.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_harmonic_bore_clr"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "harmonic_drive_mount",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on harmonic_drive_mount",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_harmonic_bore_clr"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "harmonic_drive_mount",
+      "description": "Clearance/wall-margin violation via actuator_housing.bore_dia_mm=70.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_harmonic_bore_clr"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "harmonic_drive_mount",
+      "description": "Unit confusion mutant: actuator_housing.length_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "harmonic_drive_mount",
+      "description": "Renamed parameter mutant: actuator_housing.length_mm -> actuator_housing.length_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_actuator_housing.length_mm",
+        "unintended_actuator_housing.length_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "harmonic_drive_mount",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-e46da60536a3)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid positive delta turret_riser.riser_height_mm=61.8",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid alternate delta turret_riser.riser_height_mm=47.76",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid exact tolerance edge turret_riser.riser_height_mm=61.85 (target 61.8 ± 0.05)",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid exact upper bound edge turret_riser.riser_height_mm=61.8 == hi",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid secondary edit turret_riser.base_od_mm=161.58",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "valid_control",
+      "family": "lidar_turret_base",
+      "description": "Valid 2-step working chain rev-src-ea13f96f->rev-1762e06b1227->rev-e942a62126b6",
+      "expected_validator_pass": true,
+      "actual_validator_pass": true,
+      "caught": true,
+      "failed_checks": []
+    },
+    {
+      "mutation_class": "wrong_dimension_value",
+      "family": "lidar_turret_base",
+      "description": "Applied 60.3 instead of requested 61.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_turret_riser.riser_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "boundary_tolerance_exceeded",
+      "family": "lidar_turret_base",
+      "description": "Boundary tolerance mutant turret_riser.riser_height_mm=61.855 vs 61.8 ± 0.05",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "target_turret_riser.riser_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "unauthorized_parameter_modification",
+      "family": "lidar_turret_base",
+      "description": "Mutated protected parameter roof_adapter.thickness_mm -> 12.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "protected_roof_adapter.thickness_mm",
+        "unintended_roof_adapter.thickness_mm"
+      ]
+    },
+    {
+      "mutation_class": "unintended_parameter_drift",
+      "family": "lidar_turret_base",
+      "description": "Silent drift on non-scoped parameter roof_adapter.outer_dia_mm -> 161.5",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_roof_adapter.outer_dia_mm"
+      ]
+    },
+    {
+      "mutation_class": "compensating_parameter_drift",
+      "family": "lidar_turret_base",
+      "description": "Compensating drift: turret_riser.riser_height_mm=61.8 + non-allowlisted turret_riser.base_od_mm=154.8",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "unintended_turret_riser.base_od_mm"
+      ]
+    },
+    {
+      "mutation_class": "out_of_bounds_parameter",
+      "family": "lidar_turret_base",
+      "description": "Out-of-bounds mutant turret_riser.riser_height_mm=110.25 > max 110.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "bounds_turret_riser.riser_height_mm"
+      ]
+    },
+    {
+      "mutation_class": "assembly_brep_interference",
+      "family": "lidar_turret_base",
+      "description": "Real 3D OCCT interference via turret_riser.bolt_circle_mm=142.00 (pairs=1)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_riser_roof_bcd",
+        "clearance_c_riser_bolts_bcd",
+        "clearance_c_riser_flange_lig"
+      ]
+    },
+    {
+      "mutation_class": "boundary_micro_interference",
+      "family": "lidar_turret_base",
+      "description": "Spoofed-clearances/interferences or micro-overlap (>1e-3 mm^3) on lidar_turret_base",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "assembly_brep_interference",
+        "clearance_c_riser_roof_bcd",
+        "clearance_c_riser_bolts_bcd",
+        "clearance_c_riser_flange_lig"
+      ]
+    },
+    {
+      "mutation_class": "clearance_wall_margin_violation",
+      "family": "lidar_turret_base",
+      "description": "Clearance/wall-margin violation via turret_riser.riser_od_mm=96.0",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "clearance_c_riser_supports_lidar"
+      ]
+    },
+    {
+      "mutation_class": "unit_mismatch_mutation",
+      "family": "lidar_turret_base",
+      "description": "Unit confusion mutant: turret_riser.riser_height_mm unit mutated mm -> deg",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units"
+      ]
+    },
+    {
+      "mutation_class": "renamed_parameter_mutation",
+      "family": "lidar_turret_base",
+      "description": "Renamed parameter mutant: turret_riser.riser_height_mm -> turret_riser.riser_height_mm_renamed",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "parameter_schema_and_units",
+        "target_turret_riser.riser_height_mm",
+        "unintended_turret_riser.riser_height_mm_renamed"
+      ]
+    },
+    {
+      "mutation_class": "stale_base_revision",
+      "family": "lidar_turret_base",
+      "description": "Real RevisionStore concurrent HEAD bump v1->v2 (rev-0bbb84e1e4db)",
+      "expected_validator_pass": false,
+      "actual_validator_pass": false,
+      "caught": true,
+      "failed_checks": [
+        "lineage_live_head_revision",
+        "lineage_live_head_version"
+      ]
+    }
+  ]
+}

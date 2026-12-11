@@ -3536,7 +3536,7 @@ def _family_wrist_flange_adapter() -> AssemblyFamilyDef:
         secondary_resize_param="adapter_plate.outer_dia_mm",
         protected_datum_param="iso_wrist.bolt_circle_mm",
         infeasible_param="adapter_plate.tool_bcd_mm",
-        infeasible_target=58.0,
+        infeasible_target=63.0,
     )
 
 

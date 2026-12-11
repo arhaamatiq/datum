@@ -259,7 +259,7 @@ class AgentGateCADBoundary:
                 severity=Severity.CRITICAL,
             )
 
-        if operation != "commit_revision" and operation not in self.scope.allowed_operations:
+        if operation not in self.scope.allowed_operations:
             self._block(
                 tool_name=tool_name,
                 resource=asm_resource,

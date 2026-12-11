@@ -353,6 +353,7 @@ class OpenCascadeBackend(CADBackend):
         base_revision_id: str | None = None,
         base_version: int | None = None,
         export_artifacts: bool = False,
+        parent_revision_id: str | None = None,
     ) -> AssemblySnapshot:
         head = self.store.get_head(assembly_id)
         if base_version is not None and head.version != base_version:
@@ -372,7 +373,21 @@ class OpenCascadeBackend(CADBackend):
                 actual_revision_id=head.head_revision_id,
             )
 
-        base_snap = self.store.load_snapshot(assembly_id, revision_id=head.head_revision_id)
+        source_rev_id = parent_revision_id or head.head_revision_id
+        if parent_revision_id is not None and parent_revision_id != head.head_revision_id:
+            descends, intervening = self.store.trace_lineage(
+                assembly_id, parent_revision_id, head.head_revision_id
+            )
+            if not descends or any(r.status == "committed" for r in intervening):
+                raise StaleRevisionError(
+                    assembly_id=assembly_id,
+                    expected_version=base_version or head.version,
+                    actual_version=head.version,
+                    expected_revision_id=parent_revision_id,
+                    actual_revision_id=head.head_revision_id,
+                )
+
+        base_snap = self.store.load_snapshot(assembly_id, revision_id=source_rev_id)
         family_def = self._resolve_family(assembly_id, base_snap)
         params = base_snap.parameter_map()
 
@@ -391,7 +406,7 @@ class OpenCascadeBackend(CADBackend):
             params=params,
             revision_id=new_rev_id,
             parent_revision_id=base_snap.revision_id,
-            version=base_snap.version + 1,
+            version=head.version + 1,
             rev_dir=rev_dir,
             export_artifacts=export_artifacts,
         )

@@ -341,7 +341,11 @@ class RevisionStore:
                 )
 
             rec = self.get_revision_record(assembly_id, revision_id)
-            if rec.parent_revision_id != head.head_revision_id:
+            descends, intervening = self.trace_lineage(
+                assembly_id, revision_id, head.head_revision_id
+            )
+            has_intervening_commit = any(r.status == "committed" for r in intervening)
+            if not descends or has_intervening_commit:
                 raise StaleRevisionError(
                     assembly_id=assembly_id,
                     expected_version=expected_base_version,
@@ -474,6 +478,43 @@ class RevisionStore:
                 records.append(RevisionRecord.model_validate_json(manifest.read_text(encoding="utf-8")))
         records.sort(key=lambda r: (r.version, r.created_at))
         return records
+
+    def trace_lineage(
+        self,
+        assembly_id: str,
+        revision_id: str,
+        ancestor_revision_id: str,
+        *,
+        max_hops: int = 64,
+    ) -> tuple[bool, list[RevisionRecord]]:
+        """Walk parent_revision_id links from revision_id back to ancestor_revision_id.
+
+        Returns ``(found, intervening_records)`` where ``intervening_records`` lists
+        strict intermediate revisions between ``revision_id`` and ``ancestor_revision_id``.
+        """
+        if revision_id == ancestor_revision_id:
+            return True, []
+        intervening: list[RevisionRecord] = []
+        visited: set[str] = {revision_id}
+        try:
+            cur = self.get_revision_record(assembly_id, revision_id)
+        except RevisionNotFoundError:
+            return False, []
+        for _ in range(max_hops):
+            parent_id = cur.parent_revision_id
+            if parent_id is None:
+                return False, intervening
+            if parent_id == ancestor_revision_id:
+                return True, intervening
+            if parent_id in visited:
+                return False, intervening
+            visited.add(parent_id)
+            try:
+                cur = self.get_revision_record(assembly_id, parent_id)
+            except RevisionNotFoundError:
+                return False, intervening
+            intervening.append(cur)
+        return False, intervening
 
     def verify_manifest(self, assembly_id: str, revision_id: str) -> bool:
         """Verify all SHA-256 digests and manifest hash for a revision."""

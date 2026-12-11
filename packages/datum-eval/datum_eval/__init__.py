@@ -26,6 +26,7 @@ _RUNNER_EXPORTS = {
     "mcnemar_exact_p",
     "render_markdown_report",
     "run_build1_evaluation",
+    "select_stratified_held_out_tasks",
 }
 
 
@@ -54,4 +55,5 @@ __all__ = [
     "render_markdown_report",
     "run_build1_evaluation",
     "run_validator_mutation_audit",
+    "select_stratified_held_out_tasks",
 ]

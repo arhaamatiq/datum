@@ -1,5 +1,6 @@
 """Datum CAD core package: portable OpenCASCADE engine, native SOLIDWORKS client, and independent geometric validator."""
 
+from datum_cad.auditor import AuditResult, IndependentBRepAuditor
 from datum_cad.backend import (
     ArtifactDigest,
     CADBackend,
@@ -48,6 +49,7 @@ __all__ = [
     "ArtifactDigest",
     "AssemblyFamilyDef",
     "AssemblySnapshot",
+    "AuditResult",
     "AuthorizationRecord",
     "BackendKind",
     "BoundingBox",
@@ -58,6 +60,7 @@ __all__ = [
     "ComponentSpec",
     "ConstraintFormula",
     "HeadState",
+    "IndependentBRepAuditor",
     "IndependentGeometricValidator",
     "InterferenceFinding",
     "MassProperties",

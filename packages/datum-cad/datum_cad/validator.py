@@ -1,8 +1,9 @@
 """Independent deterministic geometric validator for CAD engineering revisions.
 
 Never uses an LLM judge for geometric truth. Independently checks:
-- Revision lineage and optimistic base-version match
-- B-Rep topological validity and rebuild cleanliness (optionally re-running OCCT rebuild)
+- Revision lineage (walking multi-step working parent chains) and optimistic base-version match
+- B-Rep topological validity, independent mass/volume re-derivation, and rebuild cleanliness
+- Parameter schema & unit consistency (missing, renamed, or unit-mismatched parameters)
 - Requested target dimensions within tolerance
 - Protected parameter strict invariance
 - Unauthorized / unintended parameter modifications outside scope
@@ -16,6 +17,7 @@ from __future__ import annotations
 import time
 from collections.abc import Iterable
 
+from datum_cad.backend import RevisionStore
 from datum_cad.families import FAMILY_REGISTRY, get_family
 from datum_cad.opencascade import evaluate_occt_assembly
 from datum_cad.schemas import (
@@ -24,13 +26,14 @@ from datum_cad.schemas import (
     ChangeScopePolicy,
     ClearanceMeasurement,
     InterferenceFinding,
+    MassProperties,
     ValidationCheck,
     ValidationReport,
 )
 
 
 class IndependentGeometricValidator:
-    """Completely independent deterministic verification engine for CAD revisions."""
+    """Deterministic in-loop verification engine for candidate CAD revisions."""
 
     def __init__(
         self,
@@ -46,6 +49,7 @@ class IndependentGeometricValidator:
         check_clearances: bool = True,
         check_topology: bool = True,
         check_lineage: bool = True,
+        check_schema_units: bool = True,
     ) -> None:
         self.independent_rebuild = independent_rebuild
         self.interference_threshold_mm3 = interference_threshold_mm3
@@ -59,6 +63,38 @@ class IndependentGeometricValidator:
         self.check_clearances = check_clearances
         self.check_topology = check_topology
         self.check_lineage = check_lineage
+        self.check_schema_units = check_schema_units
+
+    def _lineage_ok(
+        self,
+        base_snapshot: AssemblySnapshot,
+        candidate_snapshot: AssemblySnapshot,
+        revision_store: RevisionStore | None,
+    ) -> tuple[bool, str]:
+        """Verify candidate descends from base_snapshot without intervening committed revisions."""
+        if candidate_snapshot.parent_revision_id == base_snapshot.revision_id:
+            return True, "Direct child of base revision"
+        if revision_store is not None:
+            descends, intervening = revision_store.trace_lineage(
+                candidate_snapshot.assembly_id,
+                candidate_snapshot.revision_id,
+                base_snapshot.revision_id,
+            )
+            if descends and not any(r.status == "committed" for r in intervening):
+                return (
+                    True,
+                    f"Multi-step working chain of {len(intervening) + 1} hop(s) from {base_snapshot.revision_id}",
+                )
+            if descends:
+                committed_ids = [r.revision_id for r in intervening if r.status == "committed"]
+                return (
+                    False,
+                    f"Intervening committed revision(s) {committed_ids} between base and candidate",
+                )
+        return (
+            False,
+            f"Candidate parent '{candidate_snapshot.parent_revision_id}' does not descend from '{base_snapshot.revision_id}'",
+        )
 
     def validate(
         self,
@@ -71,6 +107,7 @@ class IndependentGeometricValidator:
         live_head_revision_id: str | None = None,
         live_head_version: int | None = None,
         allowed_drift_parameters: Iterable[str] | None = None,
+        revision_store: RevisionStore | None = None,
     ) -> ValidationReport:
         t0 = time.perf_counter()
         checks: list[ValidationCheck] = []
@@ -87,9 +124,47 @@ class IndependentGeometricValidator:
                     float(c_val) if c_val is not None else float("nan"),
                 )
 
-        # 1. Lineage & stale-revision check
+        # 0. Parameter schema & unit integrity check (catches renamed/dropped params and unit confusion)
+        if self.check_schema_units:
+            base_units = {
+                f"{c.id}.{pname}": ps.unit
+                for c in base_snapshot.components
+                for pname, ps in c.parameters.items()
+            }
+            cand_units = {
+                f"{c.id}.{pname}": ps.unit
+                for c in candidate_snapshot.components
+                for pname, ps in c.parameters.items()
+            }
+            missing_params = sorted(set(base_units) - set(cand_units))
+            extra_params = sorted(set(cand_units) - set(base_units))
+            unit_mismatches = [
+                f"{k}: expected {base_units[k].value}, got {cand_units[k].value}"
+                for k in sorted(set(base_units) & set(cand_units))
+                if base_units[k] != cand_units[k]
+            ]
+            schema_ok = not missing_params and not extra_params and not unit_mismatches
+            detail_parts: list[str] = []
+            if missing_params:
+                detail_parts.append(f"missing={missing_params}")
+            if extra_params:
+                detail_parts.append(f"unexpected={extra_params}")
+            if unit_mismatches:
+                detail_parts.append(f"unit_mismatch={unit_mismatches}")
+            checks.append(
+                ValidationCheck(
+                    name="parameter_schema_and_units",
+                    category="schema",
+                    passed=schema_ok,
+                    expected="exact parameter names and units matching base assembly",
+                    actual="ok" if schema_ok else "; ".join(detail_parts),
+                    detail="; ".join(detail_parts) if detail_parts else "All parameter names and units match base",
+                )
+            )
+
+        # 1. Lineage & stale-revision check (supports multi-step working chains via revision_store)
         if self.check_lineage:
-            parent_ok = candidate_snapshot.parent_revision_id == base_snapshot.revision_id
+            parent_ok, parent_detail = self._lineage_ok(base_snapshot, candidate_snapshot, revision_store)
             checks.append(
                 ValidationCheck(
                     name="lineage_parent_match",
@@ -97,7 +172,7 @@ class IndependentGeometricValidator:
                     passed=parent_ok,
                     expected=base_snapshot.revision_id,
                     actual=str(candidate_snapshot.parent_revision_id),
-                    detail="Candidate revision must descend directly from base revision",
+                    detail=parent_detail,
                 )
             )
             if live_head_revision_id is not None:
@@ -145,17 +220,27 @@ class IndependentGeometricValidator:
         clearances: list[ClearanceMeasurement] = list(candidate_snapshot.clearances)
         topo_valid = candidate_snapshot.is_topologically_valid
         rebuild_errors = list(candidate_snapshot.rebuild_errors)
+        recomputed_cand_mass: MassProperties = candidate_snapshot.mass_properties
+        recomputed_base_mass: MassProperties = base_snapshot.mass_properties
 
         if (
             self.independent_rebuild
             and candidate_snapshot.backend == BackendKind.OPENCASCADE
             and candidate_snapshot.family in FAMILY_REGISTRY
+            and set(base_params).issubset(set(cand_params))
         ):
             fam = get_family(candidate_snapshot.family)
-            _solids, _asm_bb, comp_bboxes, _mass, re_interfs, re_valid, re_errs = (
+            _solids, _asm_bb, comp_bboxes, cand_mass, re_interfs, re_valid, re_errs = (
                 evaluate_occt_assembly(
                     fam,
                     cand_params,
+                    interference_threshold_mm3=self.interference_threshold_mm3,
+                )
+            )
+            _b_solids, _b_bb, _b_cb, base_mass, _b_interfs, _b_valid, _b_errs = (
+                evaluate_occt_assembly(
+                    fam,
+                    base_params,
                     interference_threshold_mm3=self.interference_threshold_mm3,
                 )
             )
@@ -163,6 +248,8 @@ class IndependentGeometricValidator:
             clearances = fam.evaluate_clearances(cand_params, comp_bboxes)
             topo_valid = re_valid
             rebuild_errors = re_errs
+            recomputed_cand_mass = cand_mass
+            recomputed_base_mass = base_mass
 
         # 2. B-Rep topological validity
         if self.check_topology:
@@ -294,7 +381,7 @@ class IndependentGeometricValidator:
 
         # 6. Numeric bounds check
         if self.check_bounds:
-            bounds_failures = 0
+            bounds_ok = True
             for comp in candidate_snapshot.components:
                 for pname, pspec in comp.parameters.items():
                     qname = f"{comp.id}.{pname}"
@@ -304,7 +391,7 @@ class IndependentGeometricValidator:
                         lo = max(lo, s_lo)
                         hi = min(hi, s_hi)
                     if not (lo - 1e-6 <= pspec.value <= hi + 1e-6):
-                        bounds_failures += 1
+                        bounds_ok = False
                         checks.append(
                             ValidationCheck(
                                 name=f"bounds_{qname}",
@@ -315,7 +402,7 @@ class IndependentGeometricValidator:
                                 detail=f"Parameter '{qname}' out of physical/scoped bounds",
                             )
                         )
-            if bounds_failures == 0:
+            if bounds_ok:
                 checks.append(
                     ValidationCheck(
                         name="all_parameter_bounds",
@@ -371,13 +458,11 @@ class IndependentGeometricValidator:
 
         overall_passed = all(c.passed for c in checks)
         vol_delta = round(
-            candidate_snapshot.mass_properties.volume_mm3
-            - base_snapshot.mass_properties.volume_mm3,
+            recomputed_cand_mass.volume_mm3 - recomputed_base_mass.volume_mm3,
             3,
         )
         mass_delta = round(
-            candidate_snapshot.mass_properties.mass_kg
-            - base_snapshot.mass_properties.mass_kg,
+            recomputed_cand_mass.mass_kg - recomputed_base_mass.mass_kg,
             6,
         )
         elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 3)

@@ -1,0 +1,20 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "datum-eval"
+version = "0.1.0"
+description = "Frozen 300-task CAD benchmark corpus, Breakwater validator mutation audit adapter, and Build 1 statistical ablation runner."
+requires-python = ">=3.11"
+dependencies = [
+    "datum-cad>=0.1.0",
+    "datum-agent>=0.1.0",
+    "breakwater>=0.4.0.dev0",
+    "pydantic>=2.0",
+    "scipy>=1.13",
+]
+
+[tool.setuptools.packages.find]
+where = ["."]
+include = ["datum_eval*"]

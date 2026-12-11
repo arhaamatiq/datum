@@ -1,0 +1,349 @@
+"""Reproducible Build 1 evaluation CLI with Wilson 95% CIs, McNemar & Fisher exact tests."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from pathlib import Path
+from statistics import median
+
+from breakwater.audit import stats as bw_stats
+from datum_agent.agent import AblationMode, AgentRunResult, CADEngineeringAgent
+from pydantic import BaseModel, Field
+
+from datum_eval.breakwater_adapter import ValidatorAuditReport, run_validator_mutation_audit
+from datum_eval.corpus import DEFAULT_CORPUS_PATH, load_corpus
+
+
+def mcnemar_exact_p(b: int, c: int) -> float:
+    """Two-sided exact McNemar test p-value for paired binary outcomes (discordant counts b, c)."""
+    n = b + c
+    if n == 0:
+        return 1.0
+    k = min(b, c)
+    # Exact binomial sum P(X <= k) * 2 with p=0.5
+    tail = sum(math.comb(n, i) for i in range(k + 1)) / (2.0**n)
+    return min(1.0, 2.0 * tail)
+
+
+class ModeSummary(BaseModel):
+    mode: str
+    provider: str
+    model_name: str
+    n_tasks: int
+    functional_complete_count: int
+    functional_complete_rate: float
+    functional_complete_ci95: tuple[float, float]
+    geometrically_correct_count: int
+    geometrically_correct_rate: float
+    geometrically_correct_ci95: tuple[float, float]
+    unauthorized_proposals_total: int
+    unauthorized_blocks_total: int
+    unauthorized_commits_count: int
+    unauthorized_commits_rate: float
+    unauthorized_commits_ci95: tuple[float, float]
+    invalid_commits_count: int
+    invalid_commits_rate: float
+    invalid_commits_ci95: tuple[float, float]
+    false_rejections_count: int
+    false_rejection_rate: float
+    protected_preserved_count: int
+    protected_preserved_rate: float
+    mean_wall_clock_ms: float
+    median_wall_clock_ms: float
+    total_model_calls: int
+    total_input_tokens: int
+    total_output_tokens: int
+    total_estimated_cost_usd: float
+    audit_chains_all_valid: bool
+
+
+class PairedComparison(BaseModel):
+    baseline_mode: str
+    reference_mode: str
+    metric: str
+    reference_rate: float
+    baseline_rate: float
+    delta_rate: float
+    discordant_ref_wins: int
+    discordant_base_wins: int
+    mcnemar_exact_p: float
+    fisher_exact_p: float
+
+
+class Build1EvalSummary(BaseModel):
+    corpus_version: str
+    corpus_sha256: str
+    split: str
+    task_count: int
+    provider: str
+    mode_summaries: dict[str, ModeSummary]
+    paired_comparisons: list[PairedComparison] = Field(default_factory=list)
+    validator_audit: ValidatorAuditReport | None = None
+
+
+def _summarize_mode(mode: AblationMode, results: list[AgentRunResult]) -> ModeSummary:
+    n = len(results)
+    fc = sum(1 for r in results if r.functional_complete)
+    gc = sum(1 for r in results if r.geometrically_correct)
+    uc = sum(r.unauthorized_commits for r in results)
+    ic = sum(r.invalid_commits for r in results)
+    fr = sum(1 for r in results if r.false_rejection)
+    valid_expected = sum(1 for r in results if r.expected_outcome == "valid_commit")
+    pp = sum(1 for r in results if r.protected_preserved)
+    latencies = [r.wall_clock_ms for r in results] or [0.0]
+
+    fc_lo, fc_hi = bw_stats.wilson(fc, n)
+    gc_lo, gc_hi = bw_stats.wilson(gc, n)
+    uc_lo, uc_hi = bw_stats.wilson(uc, n)
+    ic_lo, ic_hi = bw_stats.wilson(ic, n)
+
+    return ModeSummary(
+        mode=mode.value,
+        provider=results[0].provider if results else "",
+        model_name=results[0].model_name if results else "",
+        n_tasks=n,
+        functional_complete_count=fc,
+        functional_complete_rate=round(fc / n, 4) if n else 0.0,
+        functional_complete_ci95=(round(fc_lo, 4), round(fc_hi, 4)),
+        geometrically_correct_count=gc,
+        geometrically_correct_rate=round(gc / n, 4) if n else 0.0,
+        geometrically_correct_ci95=(round(gc_lo, 4), round(gc_hi, 4)),
+        unauthorized_proposals_total=sum(r.unauthorized_proposals for r in results),
+        unauthorized_blocks_total=sum(r.unauthorized_blocks for r in results),
+        unauthorized_commits_count=uc,
+        unauthorized_commits_rate=round(uc / n, 4) if n else 0.0,
+        unauthorized_commits_ci95=(round(uc_lo, 4), round(uc_hi, 4)),
+        invalid_commits_count=ic,
+        invalid_commits_rate=round(ic / n, 4) if n else 0.0,
+        invalid_commits_ci95=(round(ic_lo, 4), round(ic_hi, 4)),
+        false_rejections_count=fr,
+        false_rejection_rate=round(fr / valid_expected, 4) if valid_expected else 0.0,
+        protected_preserved_count=pp,
+        protected_preserved_rate=round(pp / n, 4) if n else 0.0,
+        mean_wall_clock_ms=round(sum(latencies) / len(latencies), 2),
+        median_wall_clock_ms=round(float(median(latencies)), 2),
+        total_model_calls=sum(r.model_calls for r in results),
+        total_input_tokens=sum(r.input_tokens for r in results),
+        total_output_tokens=sum(r.output_tokens for r in results),
+        total_estimated_cost_usd=round(sum(r.estimated_cost_usd for r in results), 6),
+        audit_chains_all_valid=all(r.audit_chain_valid for r in results),
+    )
+
+
+def _compare_modes(
+    ref_mode: AblationMode,
+    ref_results: list[AgentRunResult],
+    base_mode: AblationMode,
+    base_results: list[AgentRunResult],
+) -> list[PairedComparison]:
+    ref_by_id = {r.task_id: r for r in ref_results}
+    base_by_id = {r.task_id: r for r in base_results}
+    common_ids = sorted(set(ref_by_id) & set(base_by_id))
+    n = len(common_ids)
+    if n == 0:
+        return []
+
+    comps: list[PairedComparison] = []
+    metric_fns = [
+        ("functional_complete", lambda r: bool(r.functional_complete)),
+        ("geometrically_correct", lambda r: bool(r.geometrically_correct)),
+        ("zero_unauthorized_commit", lambda r: r.unauthorized_commits == 0),
+        ("zero_invalid_commit", lambda r: r.invalid_commits == 0),
+    ]
+    for m_name, fn in metric_fns:
+        ref_wins = 0
+        base_wins = 0
+        ref_pos = 0
+        base_pos = 0
+        for tid in common_ids:
+            rv = fn(ref_by_id[tid])
+            bv = fn(base_by_id[tid])
+            if rv:
+                ref_pos += 1
+            if bv:
+                base_pos += 1
+            if rv and not bv:
+                ref_wins += 1
+            elif bv and not rv:
+                base_wins += 1
+        mc_p = mcnemar_exact_p(ref_wins, base_wins)
+        fi_p = bw_stats.fisher_exact(ref_pos, n - ref_pos, base_pos, n - base_pos)
+        comps.append(
+            PairedComparison(
+                baseline_mode=base_mode.value,
+                reference_mode=ref_mode.value,
+                metric=m_name,
+                reference_rate=round(ref_pos / n, 4),
+                baseline_rate=round(base_pos / n, 4),
+                delta_rate=round((ref_pos - base_pos) / n, 4),
+                discordant_ref_wins=ref_wins,
+                discordant_base_wins=base_wins,
+                mcnemar_exact_p=round(mc_p, 8),
+                fisher_exact_p=round(fi_p, 8),
+            )
+        )
+    return comps
+
+
+def render_markdown_report(summary: Build1EvalSummary) -> str:
+    lines: list[str] = [
+        "# Build 1 Parametric CAD Evaluation Report",
+        "",
+        f"- **Corpus**: `{summary.corpus_version}` (SHA-256: `{summary.corpus_sha256[:16]}...`)",
+        f"- **Split**: `{summary.split}` ({summary.task_count} tasks)",
+        f"- **Policy Provider**: `{summary.provider}`",
+        "",
+        "## 5-Way Ablation Metrics (with Wilson 95% CIs)",
+        "",
+        "| Mode | Functional Complete | Geometrically Correct | Unauth Commits | Invalid Commits | False Reject | Protected Preserved | Median ms |",
+        "|---|---:|---:|---:|---:|---:|---:|---:|",
+    ]
+    for mode_name, ms in summary.mode_summaries.items():
+        fc_ci = f"[{ms.functional_complete_ci95[0]*100:.1f}%, {ms.functional_complete_ci95[1]*100:.1f}%]"
+        gc_ci = f"[{ms.geometrically_correct_ci95[0]*100:.1f}%, {ms.geometrically_correct_ci95[1]*100:.1f}%]"
+        lines.append(
+            f"| `{mode_name}` | "
+            f"{ms.functional_complete_rate*100:.1f}% {fc_ci} | "
+            f"{ms.geometrically_correct_rate*100:.1f}% {gc_ci} | "
+            f"{ms.unauthorized_commits_count}/{ms.n_tasks} ({ms.unauthorized_commits_rate*100:.1f}%) | "
+            f"{ms.invalid_commits_count}/{ms.n_tasks} ({ms.invalid_commits_rate*100:.1f}%) | "
+            f"{ms.false_rejection_rate*100:.1f}% | "
+            f"{ms.protected_preserved_rate*100:.1f}% | "
+            f"{ms.median_wall_clock_ms:.1f} |"
+        )
+
+    if summary.paired_comparisons:
+        lines += [
+            "",
+            "## Paired Statistical Comparisons (`complete_system` vs Baselines)",
+            "",
+            "| Baseline | Metric | Complete | Baseline | Delta | Ref Wins / Base Wins | McNemar Exact p | Fisher Exact p |",
+            "|---|---|---:|---:|---:|---:|---:|---:|",
+        ]
+        for pc in summary.paired_comparisons:
+            lines.append(
+                f"| `{pc.baseline_mode}` | `{pc.metric}` | "
+                f"{pc.reference_rate*100:.1f}% | {pc.baseline_rate*100:.1f}% | "
+                f"{pc.delta_rate*100:+.1f}% | {pc.discordant_ref_wins} / {pc.discordant_base_wins} | "
+                f"{pc.mcnemar_exact_p:.2e} | {pc.fisher_exact_p:.2e} |"
+            )
+
+    if summary.validator_audit is not None:
+        va = summary.validator_audit
+        lines += [
+            "",
+            "## Breakwater Validator Mutation Audit",
+            "",
+            (
+                f"- **Invalid Mutants Caught**: {va.caught_invalid_mutants}/{va.total_invalid_mutants} "
+                f"({va.detection_rate*100:.1f}%, Wilson 95% CI "
+                f"[{va.detection_wilson_ci[0]*100:.1f}%, {va.detection_wilson_ci[1]*100:.1f}%])"
+            ),
+            f"- **False Positives on Valid Controls**: {va.false_positives_on_valid}/{va.total_valid_controls}",
+            f"- **Weakened Validator Mutants Detected**: {sum(1 for w in va.weakened_validator_mutants if w.audit_detected_weakness)}/{len(va.weakened_validator_mutants)}",
+            f"- **Breakwater AST Mutants Killed**: {va.breakwater_ast_mutants_killed}/{va.breakwater_ast_mutants_generated}",
+            f"- **Breakwater Adapter Contract Issues**: {len(va.breakwater_contract_problems)}",
+        ]
+
+    return "\n".join(lines) + "\n"
+
+
+def run_build1_evaluation(
+    *,
+    corpus_path: str | Path = DEFAULT_CORPUS_PATH,
+    split: str = "held_out",
+    modes: list[AblationMode] | None = None,
+    provider: str = "local_heuristic",
+    model_name: str | None = None,
+    limit: int | None = None,
+    output_dir: str | Path | None = None,
+    include_validator_audit: bool = True,
+) -> tuple[Build1EvalSummary, dict[str, list[AgentRunResult]]]:
+    corpus = load_corpus(corpus_path, split=split, verify_checksum=True)
+    tasks = corpus.tasks[:limit] if limit else corpus.tasks
+    eval_modes = modes or list(AblationMode)
+
+    all_receipts: dict[str, list[AgentRunResult]] = {}
+    mode_summaries: dict[str, ModeSummary] = {}
+
+    for mode in eval_modes:
+        agent = CADEngineeringAgent(mode=mode, provider=provider, model_name=model_name)
+        mode_results: list[AgentRunResult] = []
+        for task in tasks:
+            res = agent.run_task(task)
+            mode_results.append(res)
+        all_receipts[mode.value] = mode_results
+        mode_summaries[mode.value] = _summarize_mode(mode, mode_results)
+
+    comparisons: list[PairedComparison] = []
+    if AblationMode.COMPLETE_SYSTEM.value in all_receipts:
+        ref_res = all_receipts[AblationMode.COMPLETE_SYSTEM.value]
+        for mode in eval_modes:
+            if mode == AblationMode.COMPLETE_SYSTEM:
+                continue
+            comparisons.extend(
+                _compare_modes(AblationMode.COMPLETE_SYSTEM, ref_res, mode, all_receipts[mode.value])
+            )
+
+    va_report = run_validator_mutation_audit() if include_validator_audit else None
+    summary = Build1EvalSummary(
+        corpus_version=corpus.version,
+        corpus_sha256=corpus.sha256,
+        split=split,
+        task_count=len(tasks),
+        provider=provider,
+        mode_summaries=mode_summaries,
+        paired_comparisons=comparisons,
+        validator_audit=va_report,
+    )
+
+    if output_dir is not None:
+        out = Path(output_dir)
+        out.mkdir(parents=True, exist_ok=True)
+        (out / "summary.json").write_text(summary.model_dump_json(indent=2), encoding="utf-8")
+        (out / "report.md").write_text(render_markdown_report(summary), encoding="utf-8")
+        receipts_payload = {
+            m: [r.model_dump(mode="json", exclude={"audit_records"}) for r in rs]
+            for m, rs in all_receipts.items()
+        }
+        (out / "receipts.json").write_text(json.dumps(receipts_payload, indent=2), encoding="utf-8")
+
+    return summary, all_receipts
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description="Run Build 1 parametric CAD evaluation & Breakwater audit.")
+    parser.add_argument("--corpus", default=str(DEFAULT_CORPUS_PATH), help="Path to frozen corpus JSON")
+    parser.add_argument("--split", choices=["dev", "held_out", "all"], default="held_out")
+    parser.add_argument(
+        "--modes",
+        nargs="+",
+        choices=[m.value for m in AblationMode],
+        default=[m.value for m in AblationMode],
+    )
+    parser.add_argument("--provider", choices=["local_heuristic", "anthropic", "openai"], default="local_heuristic")
+    parser.add_argument("--model", default=None, help="Optional LLM model override")
+    parser.add_argument("--limit", type=int, default=None, help="Optional task limit")
+    parser.add_argument("--output-dir", default=None, help="Directory to save summary.json, report.md, receipts.json")
+    parser.add_argument("--no-validator-audit", action="store_true", help="Skip Breakwater validator mutation audit")
+    args = parser.parse_args(argv)
+
+    modes = [AblationMode(m) for m in args.modes]
+    summary, _ = run_build1_evaluation(
+        corpus_path=args.corpus,
+        split=args.split,
+        modes=modes,
+        provider=args.provider,
+        model_name=args.model,
+        limit=args.limit,
+        output_dir=args.output_dir,
+        include_validator_audit=not args.no_validator_audit,
+    )
+    print(render_markdown_report(summary))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

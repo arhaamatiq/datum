@@ -305,7 +305,7 @@ export default function ReviewQueueView() {
                       <div>
                         <span className="inline-flex items-center gap-1 rounded border border-amber-500/40 bg-amber-500/15 px-1.5 py-0.5 font-mono text-[10px] text-amber-300">
                           <ShieldAlert className="h-3 w-3" />
-                          {item.revision_auth_denial_count} blocked
+                          {item.revision_auth_denial_count} rev blocked
                         </span>
                         <div className="mt-0.5 max-w-[200px] truncate font-mono text-[10px] text-slate-400">
                           {item.latest_auth_denial_policy}
@@ -313,9 +313,15 @@ export default function ReviewQueueView() {
                       </div>
                     ) : (
                       <span className="font-mono text-[11px] text-emerald-400/80">
-                        0 denials
+                        0 rev denials
                       </span>
                     )}
+                    {typeof item.assembly_block_count === "number" &&
+                      item.assembly_block_count > 0 && (
+                        <div className="mt-0.5 font-mono text-[10px] text-slate-500">
+                          {item.assembly_block_count} assembly-level total
+                        </div>
+                      )}
                   </td>
 
                   <td className="px-4 py-3.5 text-right">

@@ -62,6 +62,9 @@ export async function POST(
     if (pgCode === "P0002") {
       return NextResponse.json({ error: msg }, { status: 404 });
     }
+    if (pgCode === "22023") {
+      return NextResponse.json({ error: msg }, { status: 422 });
+    }
     return NextResponse.json({ error: msg }, { status: 500 });
   }
 }

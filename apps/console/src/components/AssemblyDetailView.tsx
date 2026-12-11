@@ -85,7 +85,7 @@ export default function AssemblyDetailView({
   const [loading, setLoading] = useState(true);
   const [actionBusy, setActionBusy] = useState(false);
   const [feedback, setFeedback] = useState<{
-    type: "success" | "error";
+    type: "success" | "warning" | "error";
     text: string;
   } | null>(null);
   const [showCrModal, setShowCrModal] = useState(false);
@@ -146,6 +146,23 @@ export default function AssemblyDetailView({
           | ExecutionRunRow
           | undefined;
         if (latestRun) {
+          const laneStatus: "completed" | "blocked" | "running" | "unavailable" =
+            latestRun.status === "completed" || latestRun.status === "succeeded"
+              ? "completed"
+              : latestRun.status === "runner_unavailable"
+              ? "unavailable"
+              : latestRun.status === "validation_failed" ||
+                latestRun.status === "failed"
+              ? "blocked"
+              : "running";
+          const laneProgress =
+            laneStatus === "completed"
+              ? 100
+              : laneStatus === "unavailable"
+              ? 0
+              : laneStatus === "blocked"
+              ? 100
+              : 50;
           const lanes = Array.from(
             { length: Math.max(1, latestRun.agent_count) },
             (_, idx) => ({
@@ -153,15 +170,14 @@ export default function AssemblyDetailView({
               subgraph:
                 (data.components?.[idx]?.component_key as string | undefined) ??
                 `subgraph-${idx + 1}`,
-              status: (latestRun.status === "completed"
-                ? "completed"
-                : latestRun.status === "validation_failed"
-                ? "blocked"
-                : "running") as "completed" | "blocked" | "running",
-              progress: 100,
+              status: laneStatus,
+              progress: laneProgress,
               currentOp:
-                latestRun.status === "completed"
+                laneStatus === "completed"
                   ? `OCC merged cleanly (${latestRun.wall_clock_ms}ms)`
+                  : laneStatus === "unavailable"
+                  ? latestRun.error_message ??
+                    "CAD runner unavailable — no geometry executed"
                   : latestRun.error_message ?? "Validation check failed",
               conflictsRepaired: 0,
               updatedAt: latestRun.finished_at ?? latestRun.started_at,
@@ -170,11 +186,16 @@ export default function AssemblyDetailView({
           dispatch(seedWorkerLanes(lanes));
         }
 
-        // Default restore target: latest committed revision that isn't current head, or oldest committed
+        // Default restore target: latest previously-committed/superseded revision
         const priorCommitted =
           revList.find(
-            (r) => r.status === "committed" && r.revision_id !== asm.current_revision_id
-          ) ?? revList.find((r) => r.status === "committed");
+            (r) =>
+              (r.status === "committed" || r.status === "superseded") &&
+              r.revision_id !== asm.current_revision_id
+          ) ??
+          revList.find(
+            (r) => r.status === "committed" || r.status === "superseded"
+          );
         if (priorCommitted) {
           setRestoreTargetId(priorCommitted.revision_id);
         }
@@ -451,6 +472,8 @@ export default function AssemblyDetailView({
           className={`flex items-center justify-between rounded-lg border px-4 py-2.5 text-xs ${
             feedback.type === "success"
               ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-200"
+              : feedback.type === "warning"
+              ? "border-amber-500/50 bg-amber-500/15 text-amber-200"
               : "border-rose-500/40 bg-rose-500/15 text-rose-200"
           }`}
         >
@@ -962,18 +985,24 @@ export default function AssemblyDetailView({
                             className={
                               lane.status === "completed"
                                 ? "text-emerald-300"
+                                : lane.status === "unavailable"
+                                ? "text-amber-300"
                                 : lane.status === "blocked"
                                 ? "text-rose-300"
-                                : "text-amber-300"
+                                : "text-sky-300"
                             }
                           >
-                            {lane.status.toUpperCase()} ({lane.progress}%)
+                            {lane.status === "unavailable"
+                              ? "RUNNER UNAVAILABLE"
+                              : `${lane.status.toUpperCase()} (${lane.progress}%)`}
                           </span>
                         </div>
                         <div className="mt-1.5 h-1.5 w-full overflow-hidden rounded-full bg-surface-3">
                           <div
                             className={`h-full transition-all ${
-                              lane.status === "blocked"
+                              lane.status === "unavailable"
+                                ? "bg-amber-500"
+                                : lane.status === "blocked"
                                 ? "bg-rose-500"
                                 : "bg-emerald-500"
                             }`}
@@ -1000,12 +1029,31 @@ export default function AssemblyDetailView({
                         key={run.id}
                         className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 font-mono text-[11px]"
                       >
-                        <div>
-                          <span className="text-slate-100">{run.mode}</span>{" "}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="text-slate-100">{run.mode}</span>
                           <span className="text-cyan-300">
                             ({run.agent_count}w)
-                          </span>{" "}
-                          <span className="text-slate-500">· {run.status}</span>
+                          </span>
+                          <span
+                            className={`rounded border px-1.5 py-0.5 text-[10px] uppercase ${
+                              run.status === "runner_unavailable"
+                                ? "border-amber-500/50 bg-amber-500/15 text-amber-300"
+                                : run.status === "completed" ||
+                                  run.status === "succeeded"
+                                ? "border-emerald-500/40 bg-emerald-500/15 text-emerald-300"
+                                : run.status === "validation_failed" ||
+                                  run.status === "failed"
+                                ? "border-rose-500/40 bg-rose-500/15 text-rose-300"
+                                : "border-border-subtle bg-surface-2 text-slate-400"
+                            }`}
+                          >
+                            {run.status.replace(/_/g, " ")}
+                          </span>
+                          {run.error_message && (
+                            <span className="text-[10px] text-amber-200/90">
+                              {run.error_message}
+                            </span>
+                          )}
                         </div>
                         <div className="text-slate-400 tabular-nums">
                           {run.wall_clock_ms} ms · {run.model_calls} calls ·{" "}
@@ -1109,12 +1157,24 @@ export default function AssemblyDetailView({
           components={components}
           parameters={paramDiffs}
           onClose={() => setShowCrModal(false)}
-          onSubmitted={(newRevId) => {
-            setFeedback({
-              type: "success",
-              text: "Change request executed and isolated candidate revision staged.",
-            });
-            loadAssembly(newRevId ?? null);
+          onSubmitted={(result) => {
+            if (result.status === "runner_unavailable") {
+              setFeedback({
+                type: "warning",
+                text: `Runner Unavailable: ${
+                  result.error ??
+                  "Live CAD runner is offline; change request saved as open."
+                }`,
+              });
+              setActiveTab("execution");
+              loadAssembly(null);
+            } else {
+              setFeedback({
+                type: "success",
+                text: "Change request executed via live CAD runner and candidate revision staged.",
+              });
+              loadAssembly(result.revisionId ?? null);
+            }
           }}
         />
       )}

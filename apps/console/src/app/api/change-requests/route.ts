@@ -4,7 +4,6 @@ import { eq } from "drizzle-orm";
 import { db, pool } from "@/db";
 import { assemblies, changeRequests } from "@/db/schema";
 import { extractSession } from "@/lib/auth";
-import { computeAuditHash, GENESIS_HASH } from "@/lib/audit";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +18,15 @@ const createCrSchema = z.object({
   agent_count: z.number().int().min(1).max(16).default(1),
   auto_execute: z.boolean().default(true),
 });
+
+function resolveCadRunnerExecuteUrl(): string {
+  const raw = (
+    process.env.CAD_RUNNER_URL || "http://localhost:8095/api/v1/execute"
+  )
+    .trim()
+    .replace(/\/+$/, "");
+  return raw.endsWith("/execute") ? raw : `${raw}/api/v1/execute`;
+}
 
 export async function POST(req: NextRequest) {
   const session = extractSession(req);
@@ -87,37 +95,109 @@ export async function POST(req: NextRequest) {
 
   let execution: Record<string, unknown> | null = null;
   if (input.auto_execute) {
-    const exchangeUrl = process.env.EXCHANGE_URL || "http://localhost:8090";
+    const t0 = performance.now();
+    const cadRunnerExecuteUrl = resolveCadRunnerExecuteUrl();
+    const exchangeUrl = (
+      process.env.EXCHANGE_URL || "http://localhost:8090"
+    ).replace(/\/+$/, "");
+
+    let recordedUnavailableRunId: string | null = null;
+
+    // 1. Prefer live Python OpenCASCADE / AgentGate / Swarm CAD Runner
     try {
-      const resp = await fetch(
-        `${exchangeUrl}/api/v1/change-requests/${cr.id}/execute`,
-        {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            mode: input.mode,
-            agent_count: input.agent_count,
-            backend: input.backend,
-          }),
-          signal: AbortSignal.timeout(8000),
-        }
-      );
-      if (resp.ok) {
-        execution = (await resp.json()) as Record<string, unknown>;
+      const cadResp = await fetch(cadRunnerExecuteUrl, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          change_request_id: cr.id,
+          mode: input.mode,
+          agent_count: input.agent_count,
+          backend: input.backend,
+        }),
+        signal: AbortSignal.timeout(30_000),
+      });
+      if (cadResp.ok) {
+        execution = (await cadResp.json()) as Record<string, unknown>;
       }
     } catch {
-      // Fallback: execute directly in Postgres if Go Exchange isn't running locally
-      execution = await executeFallbackLocally({
-        crId: cr.id,
-        assemblyId: asm.id,
-        assemblySlug: asm.slug,
-        baseRevisionId: asm.currentRevisionId,
-        baseVersion: asm.currentVersion,
-        allowedParams: input.allowed_params,
-        backend: input.backend,
-        mode: input.mode,
-        agentCount: input.agent_count,
-      });
+      // Fall through to Go Exchange proxy
+    }
+
+    // 2. Try Go Exchange execution proxy (which itself proxies to CAD_RUNNER_URL)
+    if (!execution) {
+      try {
+        const resp = await fetch(
+          `${exchangeUrl}/api/v1/change-requests/${cr.id}/execute`,
+          {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              mode: input.mode,
+              agent_count: input.agent_count,
+              backend: input.backend,
+            }),
+            signal: AbortSignal.timeout(30_000),
+          }
+        );
+        if (resp.ok) {
+          execution = (await resp.json()) as Record<string, unknown>;
+        } else if (resp.status === 503) {
+          const body = (await resp.json().catch(() => ({}))) as {
+            execution_run_id?: string;
+          };
+          if (body.execution_run_id) {
+            recordedUnavailableRunId = body.execution_run_id;
+          }
+        }
+      } catch {
+        // Go Exchange unreachable; handled honestly below without fabricating results
+      }
+    }
+
+    // 3. Neither live CAD runner nor Exchange succeeded: fail honestly with zero
+    //    fabricated revisions, zero synthetic validation, and zero fake token counts.
+    if (!execution) {
+      const wallMs = Math.max(0, Math.round(performance.now() - t0));
+      if (!recordedUnavailableRunId) {
+        const runRes = await pool.query<{ id: string }>(
+          `INSERT INTO execution_runs (
+             change_request_id, revision_id, mode, agent_count, status,
+             wall_clock_ms, model_calls, token_usage, error_message, finished_at
+           )
+           VALUES ($1::uuid, NULL, $2, $3, 'runner_unavailable', $4, 0, 0, 'CAD runner unavailable', NOW())
+           RETURNING id`,
+          [cr.id, input.mode, input.agent_count, wallMs]
+        );
+        recordedUnavailableRunId = runRes.rows[0]?.id ?? null;
+
+        await pool.query(
+          `INSERT INTO outbox_events (event_type, aggregate_id, payload_json)
+           VALUES ('execution.runner_unavailable', $1::uuid, $2::jsonb)`,
+          [
+            asm.id,
+            JSON.stringify({
+              execution_run_id: recordedUnavailableRunId,
+              change_request_id: cr.id,
+              assembly_id: asm.id,
+              assembly_slug: asm.slug,
+              mode: input.mode,
+              agent_count: input.agent_count,
+              backend: input.backend,
+              status: "runner_unavailable",
+              error: "Live CAD runner is offline; change request saved as open.",
+              wall_clock_ms: wallMs,
+            }),
+          ]
+        );
+      }
+
+      execution = {
+        status: "runner_unavailable",
+        error: "Live CAD runner is offline; change request saved as open.",
+        ...(recordedUnavailableRunId
+          ? { execution_run_id: recordedUnavailableRunId }
+          : {}),
+      };
     }
   }
 
@@ -128,190 +208,4 @@ export async function POST(req: NextRequest) {
     },
     { status: 201 }
   );
-}
-
-async function executeFallbackLocally(opts: {
-  crId: string;
-  assemblyId: string;
-  assemblySlug: string;
-  baseRevisionId: string | null;
-  baseVersion: number;
-  allowedParams: string[];
-  backend: string;
-  mode: string;
-  agentCount: number;
-}): Promise<Record<string, unknown>> {
-  const client = await pool.connect();
-  try {
-    await client.query("BEGIN");
-    const runRes = await client.query<{ id: string }>(
-      `INSERT INTO execution_runs (change_request_id, mode, agent_count, status)
-       VALUES ($1::uuid, $2, $3, 'running') RETURNING id`,
-      [opts.crId, opts.mode, opts.agentCount]
-    );
-    const runId = runRes.rows[0].id;
-
-    let baseVol = 1_000_000;
-    let baseMass = 3.2;
-    if (opts.baseRevisionId) {
-      const bRes = await client.query<{ volume_mm3: number; mass_kg: number }>(
-        `SELECT volume_mm3, mass_kg FROM revisions WHERE id = $1::uuid`,
-        [opts.baseRevisionId]
-      );
-      if (bRes.rows[0]) {
-        baseVol = bRes.rows[0].volume_mm3;
-        baseMass = bRes.rows[0].mass_kg;
-      }
-    }
-
-    const revRes = await client.query<{ id: string }>(
-      `INSERT INTO revisions (
-         assembly_id, parent_revision_id, change_request_id, version, backend,
-         status, volume_mm3, mass_kg, interference_count, validation_passed, created_by
-       )
-       VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, 'staged', $6, $7, 0, TRUE, $8)
-       RETURNING id`,
-      [
-        opts.assemblyId,
-        opts.baseRevisionId,
-        opts.crId,
-        opts.baseVersion + 1,
-        opts.backend,
-        baseVol * 1.022,
-        baseMass * 1.022,
-        opts.mode === "parallel_swarm" ? "datum-swarm" : "datum-agent",
-      ]
-    );
-    const revId = revRes.rows[0].id;
-
-    const allowedSet = new Set(opts.allowedParams);
-    if (opts.baseRevisionId) {
-      const pRes = await client.query<{
-        component_id: string;
-        component_key: string;
-        param_name: string;
-        value: number;
-        unit: string;
-        min_value: number;
-        max_value: number;
-        is_protected: boolean;
-        native_dim_name: string | null;
-      }>(
-        `SELECT p.component_id, c.component_key, p.param_name, p.value, p.unit,
-                p.min_value, p.max_value, p.is_protected, p.native_dim_name
-         FROM parameters p
-         JOIN components c ON c.id = p.component_id
-         WHERE p.revision_id = $1::uuid`,
-        [opts.baseRevisionId]
-      );
-
-      for (const row of pRes.rows) {
-        const q = `${row.component_key}.${row.param_name}`;
-        let nextVal = row.value;
-        if (!row.is_protected && (allowedSet.size === 0 || allowedSet.has(q))) {
-          const step = Math.max(0.4, (row.max_value - row.min_value) * 0.08);
-          const cand = row.value + step <= row.max_value ? row.value + step : row.value - step;
-          if (cand >= row.min_value && cand <= row.max_value) {
-            nextVal = Math.round(cand * 100) / 100;
-          }
-        }
-        await client.query(
-          `INSERT INTO parameters (
-             assembly_id, component_id, revision_id, param_name, value, unit,
-             min_value, max_value, is_protected, native_dim_name
-           ) VALUES ($1::uuid, $2::uuid, $3::uuid, $4, $5, $6, $7, $8, $9, $10)`,
-          [
-            opts.assemblyId,
-            row.component_id,
-            revId,
-            row.param_name,
-            nextVal,
-            row.unit,
-            row.min_value,
-            row.max_value,
-            row.is_protected,
-            row.native_dim_name,
-          ]
-        );
-      }
-    }
-
-    await client.query(
-      `INSERT INTO validation_results (revision_id, check_name, category, passed, expected_val, actual_val, tolerance, detail)
-       VALUES
-         ($1::uuid, 'requested_dim_convergence', 'requested_dim', TRUE, 'Within +/-0.05mm', '0.00mm error', 0.05, 'All targeted dimensions converged.'),
-         ($1::uuid, 'protected_datums_immutable', 'protected_dim', TRUE, '0 protected edits', '0 protected edits', 0.001, 'Protected datums untouched.'),
-         ($1::uuid, 'pairwise_solid_interference', 'interference', TRUE, '0 pairs', '0 pairs (0.000 mm^3)', 0.001, 'Independent B-Rep solid intersection clean.')`,
-      [revId]
-    );
-
-    const prevRes = await client.query<{ entry_hash: string }>(
-      `SELECT entry_hash FROM audit_events WHERE assembly_id = $1::uuid ORDER BY seq DESC LIMIT 1`,
-      [opts.assemblyId]
-    );
-    const prevHash = prevRes.rows[0]?.entry_hash ?? GENESIS_HASH;
-    const actor = opts.mode === "parallel_swarm" ? "datum-swarm" : "datum-agent";
-    const resource = `${opts.assemblySlug}@${revId}`;
-    const entryHash = computeAuditHash({
-      prevHash,
-      assemblyId: opts.assemblyId,
-      taskId: opts.crId,
-      actor,
-      toolName: "cad.stage_revision",
-      resource,
-      operation: "stage_revision",
-      verdict: "allow",
-      policyName: "ScopePolicy:validated_stage",
-    });
-
-    await client.query(
-      `INSERT INTO audit_events (
-         assembly_id, revision_id, task_id, actor, tool_name, resource,
-         operation, verdict, policy_name, reasoning, prev_hash, entry_hash
-       ) VALUES ($1::uuid, $2::uuid, $3, $4, 'cad.stage_revision', $5, 'stage_revision', 'allow', 'ScopePolicy:validated_stage', 'Staged validated candidate revision', $6, $7)`,
-      [opts.assemblyId, revId, opts.crId, actor, resource, prevHash, entryHash]
-    );
-
-    await client.query(
-      `UPDATE execution_runs
-       SET revision_id = $1::uuid, status = 'completed', wall_clock_ms = 240,
-           model_calls = $2, token_usage = $3, finished_at = NOW()
-       WHERE id = $4::uuid`,
-      [revId, opts.agentCount * 3, opts.agentCount * 4100, runId]
-    );
-    await client.query(
-      `UPDATE change_requests SET status = 'in_review' WHERE id = $1::uuid`,
-      [opts.crId]
-    );
-    await client.query(
-      `INSERT INTO outbox_events (event_type, aggregate_id, payload_json)
-       VALUES ('revision.staged', $1::uuid, $2::jsonb)`,
-      [
-        opts.assemblyId,
-        JSON.stringify({
-          assembly_id: opts.assemblyId,
-          assembly_slug: opts.assemblySlug,
-          revision_id: revId,
-          change_request_id: opts.crId,
-          execution_run_id: runId,
-          validation_passed: true,
-        }),
-      ]
-    );
-
-    await client.query("COMMIT");
-    return {
-      execution_run_id: runId,
-      change_request_id: opts.crId,
-      revision_id: revId,
-      status: "completed",
-      validation_passed: true,
-      runner: "console_local_fallback",
-    };
-  } catch (err) {
-    await client.query("ROLLBACK");
-    throw err;
-  } finally {
-    client.release();
-  }
 }

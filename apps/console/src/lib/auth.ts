@@ -10,11 +10,50 @@ export interface SessionClaims {
   exp: number;
 }
 
-const DEFAULT_AUTH_SECRET = "datum-dev-hmac-secret-2026";
+const DEV_AUTH_SECRET = "datum-dev-hmac-secret-2026";
+export const DEV_REVIEWER_KEY = "datum-dev-reviewer-key-2026";
 export const SESSION_COOKIE_NAME = "datum_session";
 
+export function isProductionEnv(): boolean {
+  return (
+    process.env.NODE_ENV === "production" ||
+    process.env.DATUM_ENV?.toLowerCase() === "production"
+  );
+}
+
 export function getAuthSecret(): string {
-  return process.env.AUTH_SECRET || DEFAULT_AUTH_SECRET;
+  const configured =
+    process.env.DATUM_AUTH_SECRET?.trim() || process.env.AUTH_SECRET?.trim();
+  if (configured) {
+    return configured;
+  }
+  if (isProductionEnv()) {
+    throw new Error(
+      "DATUM_AUTH_SECRET must be set in production (NODE_ENV=production or DATUM_ENV=production)"
+    );
+  }
+  return DEV_AUTH_SECRET;
+}
+
+export function getReviewerElevationKey(): string {
+  const configured = process.env.DATUM_REVIEWER_KEY?.trim();
+  if (configured) {
+    return configured;
+  }
+  if (isProductionEnv()) {
+    throw new Error(
+      "DATUM_REVIEWER_KEY must be set in production to permit reviewer role elevation"
+    );
+  }
+  return DEV_REVIEWER_KEY;
+}
+
+export function verifyReviewerElevationKey(provided: string): boolean {
+  if (!provided) return false;
+  const expected = getReviewerElevationKey();
+  const a = crypto.createHash("sha256").update(provided, "utf8").digest();
+  const b = crypto.createHash("sha256").update(expected, "utf8").digest();
+  return crypto.timingSafeEqual(a, b);
 }
 
 export function signSessionToken(
@@ -41,8 +80,14 @@ export function verifySessionToken(token: string): SessionClaims | null {
   const parts = token.split(".");
   if (parts.length !== 2) return null;
   const [payload, sig] = parts;
+  let secret: string;
+  try {
+    secret = getAuthSecret();
+  } catch {
+    return null;
+  }
   const expected = crypto
-    .createHmac("sha256", getAuthSecret())
+    .createHmac("sha256", secret)
     .update(payload)
     .digest("base64url");
 

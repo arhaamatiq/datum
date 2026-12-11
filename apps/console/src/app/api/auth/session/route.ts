@@ -2,9 +2,11 @@ import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import {
   extractSession,
+  isProductionEnv,
   SESSION_COOKIE_NAME,
   signSessionToken,
   UserRole,
+  verifyReviewerElevationKey,
 } from "@/lib/auth";
 
 export const dynamic = "force-dynamic";
@@ -23,6 +25,7 @@ const PERSONAS: Record<UserRole, { user: string; title: string }> = {
 const sessionBodySchema = z.object({
   role: z.enum(["engineer", "reviewer"]),
   user: z.string().email().optional(),
+  elevation_key: z.string().optional(),
 });
 
 export async function GET(req: NextRequest) {
@@ -36,11 +39,28 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Default console session issues a signed reviewer token on first load so
-  // interactive testing works immediately while still using genuine HMAC auth.
-  const defaultRole: UserRole = "reviewer";
+  // Least-privilege default persona: anonymous visitors receive an engineer
+  // session (can browse & submit CRs, receives 403 Forbidden on commit/restore).
+  // Reviewer privileges require explicit POST /api/auth/session elevation with
+  // a valid elevation_key matching DATUM_REVIEWER_KEY.
+  const defaultRole: UserRole = "engineer";
   const user = PERSONAS[defaultRole].user;
-  const token = signSessionToken(user, defaultRole);
+
+  let token: string;
+  try {
+    token = signSessionToken(user, defaultRole);
+  } catch (err) {
+    return NextResponse.json(
+      {
+        error:
+          err instanceof Error
+            ? err.message
+            : "Session signing unavailable (missing DATUM_AUTH_SECRET)",
+      },
+      { status: 503 }
+    );
+  }
+
   const res = NextResponse.json({
     authenticated: true,
     user,
@@ -69,8 +89,51 @@ export async function POST(req: NextRequest) {
     }
 
     const role = parsed.data.role;
+
+    if (role === "reviewer") {
+      const providedKey = parsed.data.elevation_key?.trim() ?? "";
+      let keyValid = false;
+      try {
+        keyValid = verifyReviewerElevationKey(providedKey);
+      } catch (err) {
+        return NextResponse.json(
+          {
+            error:
+              err instanceof Error
+                ? err.message
+                : "Reviewer elevation is disabled in production without DATUM_REVIEWER_KEY",
+          },
+          { status: 503 }
+        );
+      }
+
+      if (!keyValid) {
+        return NextResponse.json(
+          {
+            error: isProductionEnv()
+              ? "Valid elevation_key matching DATUM_REVIEWER_KEY is required to elevate to reviewer"
+              : "Invalid elevation_key for reviewer role (set DATUM_REVIEWER_KEY; see apps/console/.env.example for non-prod dev key)",
+          },
+          { status: 403 }
+        );
+      }
+    }
+
     const user = parsed.data.user ?? PERSONAS[role].user;
-    const token = signSessionToken(user, role);
+    let token: string;
+    try {
+      token = signSessionToken(user, role);
+    } catch (err) {
+      return NextResponse.json(
+        {
+          error:
+            err instanceof Error
+              ? err.message
+              : "Session signing unavailable (missing DATUM_AUTH_SECRET)",
+        },
+        { status: 503 }
+      );
+    }
 
     const res = NextResponse.json({
       authenticated: true,

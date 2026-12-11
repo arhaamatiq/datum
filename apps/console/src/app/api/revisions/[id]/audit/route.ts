@@ -75,7 +75,8 @@ export async function GET(
       pool.query(
         `SELECT
            id, seq::bigint AS seq, assembly_id, task_id, actor, tool_name,
-           resource, operation, verdict, policy_name, prev_hash, entry_hash
+           resource, operation, verdict, policy_name, reasoning, payload_json,
+           prev_hash, entry_hash
          FROM audit_events
          WHERE assembly_id = $1::uuid
          ORDER BY seq DESC
@@ -95,6 +96,8 @@ export async function GET(
       operation: r.operation,
       verdict: r.verdict,
       policyName: r.policy_name,
+      reasoning: r.reasoning ?? "",
+      payloadJson: r.payload_json ?? {},
       prevHash: r.prev_hash,
       entryHash: r.entry_hash,
     }));

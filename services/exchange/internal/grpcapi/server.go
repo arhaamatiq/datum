@@ -134,10 +134,14 @@ func (s *Server) RestoreRevision(ctx context.Context, req *exchangepb.RestoreRev
 	}
 	res, err := s.store.RestoreRevisionAtomic(ctx, req.GetAssemblyId(), req.GetTargetRevisionId(), req.GetReviewer(), req.GetComment())
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
+		switch {
+		case errors.Is(err, db.ErrNotFound):
 			return nil, status.Error(codes.NotFound, err.Error())
+		case errors.Is(err, db.ErrInvalidState):
+			return nil, status.Error(codes.FailedPrecondition, err.Error())
+		default:
+			return nil, status.Errorf(codes.Internal, "restore failed: %v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "restore failed: %v", err)
 	}
 	if s.metrics != nil {
 		s.metrics.IncRestoreSuccess()
@@ -163,10 +167,15 @@ func (s *Server) ExecuteChangeRequest(ctx context.Context, req *exchangepb.Execu
 	}
 	res, err := s.store.ExecuteChangeRequest(ctx, req.GetChangeRequestId(), req.GetMode(), req.GetAgentCount(), req.GetBackend())
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
+		switch {
+		case errors.Is(err, db.ErrRunnerUnavailable):
+			s.hub.TriggerWakeup()
+			return nil, status.Error(codes.Unavailable, err.Error())
+		case errors.Is(err, db.ErrNotFound):
 			return nil, status.Error(codes.NotFound, err.Error())
+		default:
+			return nil, status.Errorf(codes.Internal, "execute failed: %v", err)
 		}
-		return nil, status.Errorf(codes.Internal, "execute failed: %v", err)
 	}
 	s.hub.TriggerWakeup()
 	return exchangepb.NewExecuteChangeResponse(

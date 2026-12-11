@@ -1427,9 +1427,12 @@ export async function seedDatabase(): Promise<void> {
       massKg: def.baseMassKg,
       interferenceCount: 0,
       validationPassed: true,
-      stepPath: `runs/seed/${def.slug}_v1.step`,
-      stlPath: `runs/seed/${def.slug}_v1.stl`,
-      diffJson: { summary: "Initial release baseline" },
+      stepPath: null,
+      stlPath: null,
+      diffJson: {
+        summary: "Seeded demo baseline (run seed_real_stl to export OpenCASCADE B-Rep STL/STEP)",
+        demo_seed: true,
+      },
       createdBy: "release-bot@datum.eng",
       createdAt: tBase,
       committedAt: tBase,
@@ -1498,9 +1501,9 @@ export async function seedDatabase(): Promise<void> {
       massKg: def.candidateMassKg,
       interferenceCount: def.candidateInterferences,
       validationPassed: def.candidateValidationPassed,
-      stepPath: `runs/seed/${def.slug}_v2.step`,
-      stlPath: `runs/seed/${def.slug}_v2.stl`,
-      diffJson: { changed_parameters: changedSummary },
+      stepPath: null,
+      stlPath: null,
+      diffJson: { changed_parameters: changedSummary, demo_seed: true },
       createdBy: def.candidateMode === "parallel_swarm" ? "datum-swarm" : "datum-agent",
       createdAt: tCand,
       committedAt: null,
@@ -1560,6 +1563,7 @@ export async function seedDatabase(): Promise<void> {
     let prevHash = GENESIS_HASH;
     for (let i = 0; i < def.audits.length; i++) {
       const a = def.audits[i];
+      const payload = a.payload ?? { step: i + 1, backend: def.backend };
       const entryHash = computeAuditHash({
         prevHash,
         assemblyId,
@@ -1570,6 +1574,8 @@ export async function seedDatabase(): Promise<void> {
         operation: a.operation,
         verdict: a.verdict,
         policyName: a.policyName,
+        reasoning: a.reasoning,
+        payload,
       });
       await db.insert(auditEvents).values({
         assemblyId,
@@ -1582,7 +1588,7 @@ export async function seedDatabase(): Promise<void> {
         verdict: a.verdict,
         policyName: a.policyName,
         reasoning: a.reasoning,
-        payloadJson: a.payload ?? { step: i + 1, backend: def.backend },
+        payloadJson: payload,
         prevHash,
         entryHash,
         createdAt: new Date(tCand.getTime() - (def.audits.length - i) * 1000),

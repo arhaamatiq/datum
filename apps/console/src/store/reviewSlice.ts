@@ -46,8 +46,8 @@ const initialState: ReviewState = {
     auditChainValid: false,
   },
   reviewerComment: "",
-  sessionUser: "a.vance@datum.eng",
-  sessionRole: "reviewer",
+  sessionUser: "m.chen@datum.eng",
+  sessionRole: "engineer",
   sessionToken: null,
 };
 

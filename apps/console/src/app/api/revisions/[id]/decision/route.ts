@@ -156,6 +156,9 @@ export async function POST(
         ? "reviewer_rejection_gate"
         : "reviewer_rework_gate";
 
+    const reasoning = comment || `Reviewer marked revision ${newRevStatus}`;
+    const payloadObj = { decision_id: decRes.rows[0].id, decision };
+
     const entryHash = computeAuditHash({
       prevHash,
       assemblyId: rev.assembly_id,
@@ -166,6 +169,8 @@ export async function POST(
       operation: decision,
       verdict,
       policyName,
+      reasoning,
+      payload: payloadObj,
     });
 
     const auditRes = await client.query<{ id: string }>(
@@ -184,8 +189,8 @@ export async function POST(
         decision,
         verdict,
         policyName,
-        comment || `Reviewer marked revision ${newRevStatus}`,
-        JSON.stringify({ decision_id: decRes.rows[0].id, decision }),
+        reasoning,
+        JSON.stringify(payloadObj),
         prevHash,
         entryHash,
       ]

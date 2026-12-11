@@ -29,6 +29,7 @@ export interface ReviewQueueItem {
   latest_auth_denial_policy: string | null;
   latest_auth_denial_reason: string | null;
   latest_auth_denial_actor: string | null;
+  assembly_block_count?: number;
 }
 
 export interface AssemblySummaryItem {

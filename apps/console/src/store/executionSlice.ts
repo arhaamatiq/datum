@@ -13,7 +13,7 @@ export interface LiveStreamEvent {
 export interface WorkerLaneState {
   workerId: string;
   subgraph: string;
-  status: "queued" | "running" | "repairing" | "completed" | "blocked";
+  status: "queued" | "running" | "repairing" | "completed" | "blocked" | "unavailable";
   progress: number;
   currentOp: string;
   conflictsRepaired: number;
@@ -108,6 +108,21 @@ const executionSlice = createSlice({
           lane.status = "completed";
           lane.progress = 100;
         }
+      } else if (ev.event_type === "execution.runner_unavailable") {
+        const count = Number(payload.agent_count ?? 1);
+        const errMsg = String(
+          payload.error ?? "CAD runner unavailable — no geometry executed"
+        );
+        state.activeRunId = String(payload.execution_run_id ?? "") || null;
+        state.workerLanes = Array.from({ length: Math.max(1, count) }, (_, idx) => ({
+          workerId: `worker-${idx + 1}`,
+          subgraph: count > 1 ? `subgraph-${idx + 1}` : "assembly-full",
+          status: "unavailable",
+          progress: 0,
+          currentOp: errMsg,
+          conflictsRepaired: 0,
+          updatedAt: ev.created_at,
+        }));
       }
     },
     seedWorkerLanes(state, action: PayloadAction<WorkerLaneState[]>) {

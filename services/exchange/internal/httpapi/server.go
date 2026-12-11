@@ -271,6 +271,8 @@ func (s *Server) handleRestoreRevision(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case errors.Is(err, db.ErrNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
+		case errors.Is(err, db.ErrInvalidState):
+			writeJSON(w, http.StatusUnprocessableEntity, map[string]any{"error": err.Error()})
 		default:
 			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
@@ -294,11 +296,20 @@ func (s *Server) handleExecuteChangeRequest(w http.ResponseWriter, r *http.Reque
 
 	res, err := s.store.ExecuteChangeRequest(r.Context(), crID, req.Mode, req.AgentCount, req.Backend)
 	if err != nil {
-		if errors.Is(err, db.ErrNotFound) {
+		var unavailErr *db.RunnerUnavailableError
+		switch {
+		case errors.As(err, &unavailErr):
+			s.hub.TriggerWakeup()
+			writeJSON(w, http.StatusServiceUnavailable, map[string]any{
+				"error":            "cad_runner_unavailable",
+				"execution_run_id": unavailErr.ExecutionRunID,
+				"message":          "CAD runner unavailable",
+			})
+		case errors.Is(err, db.ErrNotFound):
 			writeJSON(w, http.StatusNotFound, map[string]any{"error": err.Error()})
-			return
+		default:
+			writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		}
-		writeJSON(w, http.StatusInternalServerError, map[string]any{"error": err.Error()})
 		return
 	}
 	s.hub.TriggerWakeup()

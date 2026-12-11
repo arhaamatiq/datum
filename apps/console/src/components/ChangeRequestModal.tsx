@@ -4,6 +4,12 @@ import { useState } from "react";
 import { X, ShieldAlert, Cpu, Users, Play } from "lucide-react";
 import type { ComponentItem, ParameterDiffRow } from "@/lib/types";
 
+export interface ChangeRequestSubmissionResult {
+  revisionId?: string;
+  status?: string;
+  error?: string;
+}
+
 interface ChangeRequestModalProps {
   assemblyId: string;
   assemblyName: string;
@@ -11,7 +17,7 @@ interface ChangeRequestModalProps {
   components: ComponentItem[];
   parameters: ParameterDiffRow[];
   onClose: () => void;
-  onSubmitted: (newRevisionId?: string) => void;
+  onSubmitted: (result: ChangeRequestSubmissionResult) => void;
 }
 
 export default function ChangeRequestModal({
@@ -78,7 +84,11 @@ export default function ChangeRequestModal({
         setSubmitting(false);
         return;
       }
-      onSubmitted(data.execution?.revision_id);
+      onSubmitted({
+        revisionId: data.execution?.revision_id,
+        status: data.execution?.status,
+        error: data.execution?.error,
+      });
       onClose();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Network error");

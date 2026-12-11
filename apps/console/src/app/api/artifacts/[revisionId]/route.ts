@@ -52,7 +52,7 @@ export async function GET(
               headers: {
                 "Content-Type": "model/stl",
                 "Content-Disposition": `inline; filename="${rev.slug}_v${rev.version}.stl"`,
-                "X-Artifact-Source": "disk",
+                "X-Artifact-Source": "occt-disk",
                 "Cache-Control": "public, max-age=60",
               },
             });
@@ -93,7 +93,7 @@ export async function GET(
       headers: {
         "Content-Type": "model/stl",
         "Content-Disposition": `inline; filename="${rev.slug}_v${rev.version}.stl"`,
-        "X-Artifact-Source": "parametric-brep-synth",
+        "X-Artifact-Source": "synthetic-preview",
         "Cache-Control": "no-cache",
       },
     });

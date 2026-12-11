@@ -476,6 +476,7 @@ def main() -> int:
         exch_env["DATABASE_URL"] = bench_url
         exch_env["EXCHANGE_HTTP_ADDR"] = f":{args.exchange_port}"
         exch_env["EXCHANGE_GRPC_ADDR"] = f":{args.grpc_port}"
+        exch_env.setdefault("DATUM_AUTH_SECRET", "datum-loadtest-hmac-secret")
         exchange_proc = subprocess.Popen(
             [str(exch_bin)],
             cwd=str(EXCHANGE_DIR),
@@ -490,6 +491,8 @@ def main() -> int:
         console_env["EXCHANGE_URL"] = f"http://127.0.0.1:{args.exchange_port}"
         console_env["NEXT_PUBLIC_EXCHANGE_URL"] = f"http://127.0.0.1:{args.exchange_port}"
         console_env["PORT"] = str(args.console_port)
+        console_env.setdefault("DATUM_AUTH_SECRET", "datum-loadtest-hmac-secret")
+        console_env.setdefault("DATUM_REVIEWER_KEY", "datum-loadtest-reviewer-key")
         console_proc = subprocess.Popen(
             ["npx", "next", "start", "-p", str(args.console_port), "-H", "127.0.0.1"],
             cwd=str(CONSOLE_DIR),

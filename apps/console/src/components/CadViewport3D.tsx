@@ -564,8 +564,18 @@ export default function CadViewport3D({
               </span>
             </span>
             <span className="text-slate-600">|</span>
-            <span className="text-slate-400">
-              {metrics.triangles.toLocaleString()} tris ({metrics.source})
+            <span
+              className={
+                metrics.source === "occt-disk"
+                  ? "text-emerald-300"
+                  : "text-amber-300"
+              }
+            >
+              {metrics.triangles.toLocaleString()} tris (
+              {metrics.source === "occt-disk"
+                ? "OCCT B-Rep STL"
+                : "Synthetic Preview"}
+              )
             </span>
           </div>
         )}

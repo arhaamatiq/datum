@@ -1,5 +1,6 @@
-# Private project notes, recruiting intelligence, credentials, local scratch
+# Local private notes, credentials, and scratch files
 priv/
+CLAUDE.md
 .env
 .env.*
 !.env.example

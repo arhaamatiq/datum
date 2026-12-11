@@ -6,7 +6,7 @@
     Python 3.12, Git, and registers the interactive Session-1 SOLIDWORKS worker.
 #>
 param(
-    [string]$SshPubKey = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAZA//5N6l4HjxEq+U/+ZtmO6cME3d46qX8oCudhWcy8 arhaamatiq@Arhaams-MacBook-Pro.local",
+    [string]$SshPubKey = $env:DATUM_SSH_PUBLIC_KEY,
     [string]$TailscaleAuthKey = "",
     [string]$WorkerPort = "7700",
     [string]$WorkRoot = "C:\datum"
@@ -34,19 +34,21 @@ if (-not (Get-NetFirewallRule -Name "OpenSSH-Server-In-TCP" -ErrorAction Silentl
 New-ItemProperty -Path "HKLM:\SOFTWARE\OpenSSH" -Name DefaultShell `
     -Value "C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe" -PropertyType String -Force | Out-Null
 
-# Install authorized_keys for both Administrators and current user
-$adminKeyPath = "C:\ProgramData\ssh\administrators_authorized_keys"
-New-Item -ItemType Directory -Force -Path "C:\ProgramData\ssh" | Out-Null
-if (-not (Test-Path $adminKeyPath) -or -not ((Get-Content $adminKeyPath -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($SshPubKey))) {
-    Add-Content -Path $adminKeyPath -Value $SshPubKey -Encoding ascii
-}
-icacls.exe $adminKeyPath /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null
+# Install authorized_keys for both Administrators and current user when $SshPubKey is provided
+if (-not [string]::IsNullOrWhiteSpace($SshPubKey)) {
+    $adminKeyPath = "C:\ProgramData\ssh\administrators_authorized_keys"
+    New-Item -ItemType Directory -Force -Path "C:\ProgramData\ssh" | Out-Null
+    if (-not (Test-Path $adminKeyPath) -or -not ((Get-Content $adminKeyPath -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($SshPubKey))) {
+        Add-Content -Path $adminKeyPath -Value $SshPubKey -Encoding ascii
+    }
+    icacls.exe $adminKeyPath /inheritance:r /grant "Administrators:F" /grant "SYSTEM:F" | Out-Null
 
-$userSshDir = Join-Path $env:USERPROFILE ".ssh"
-New-Item -ItemType Directory -Force -Path $userSshDir | Out-Null
-$userKeyPath = Join-Path $userSshDir "authorized_keys"
-if (-not (Test-Path $userKeyPath) -or -not ((Get-Content $userKeyPath -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($SshPubKey))) {
-    Add-Content -Path $userKeyPath -Value $SshPubKey -Encoding ascii
+    $userSshDir = Join-Path $env:USERPROFILE ".ssh"
+    New-Item -ItemType Directory -Force -Path $userSshDir | Out-Null
+    $userKeyPath = Join-Path $userSshDir "authorized_keys"
+    if (-not (Test-Path $userKeyPath) -or -not ((Get-Content $userKeyPath -Raw -ErrorAction SilentlyContinue) -match [regex]::Escape($SshPubKey))) {
+        Add-Content -Path $userKeyPath -Value $SshPubKey -Encoding ascii
+    }
 }
 Restart-Service sshd
 Write-Host "OpenSSH Server active. Username: $env:USERNAME" -ForegroundColor Green

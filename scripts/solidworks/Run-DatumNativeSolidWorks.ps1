@@ -2,7 +2,7 @@
 .SYNOPSIS
     Datum Native SOLIDWORKS COM STA Automation & 20-Task Engineering Change Harness.
     Zero admin rights required. Uses built-in Windows PowerShell 5.1 + .NET Framework 4.8 C# COM STA.
-    Designed for compliant institutional SJSU COE Open Lab / VDI (SNL) or licensed Windows workstations.
+    Designed for licensed Windows workstations or institutional SNL VDI environments.
 
 .DESCRIPTION
     1. Attaches to or launches interactive Session 1 SOLIDWORKS (`SldWorks.Application`) via [STAThread] COM.
